@@ -207,254 +207,313 @@ class _KategoriScreenState extends State<KategoriScreen> {
     return _gambarKosong();
   }
 
+  // ==========================================
+  // GAMBAR KOSONG
+  // ==========================================
   Widget _gambarKosong() {
     return Container(
-      color: Colors.grey.shade100,
+      color: const Color(0xFFF1F4F2),
       alignment: Alignment.center,
       child: Icon(
         Icons.image_not_supported_outlined,
-        color: Colors.grey.shade500,
-        size: 38,
+        color: Colors.grey.shade400,
+        size: 34,
       ),
     );
   }
 
   // ==========================================
-  // KARTU PRODUK
+  // KARTU PRODUK MINIMALIS
   // ==========================================
   Widget _buildProductCard(Map<String, String> product) {
     final nama = product['nama_produk'] ?? '';
-    final harga = product['price'] ?? '';
+    final harga = product['price'] ?? 'Rp0';
     final namaPenjual = product['nama_penjual'] ?? 'Penjual UMKM';
 
-    return InkWell(
-      onTap: () => _openProduct(product),
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.grey.shade200),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: SizedBox(
-                width: double.infinity,
-                child: _buildProductImage(product),
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openProduct(product),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFE8EEEA), width: 0.8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // GAMBAR PRODUK
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  color: const Color(0xFFF8FAF9),
+                  padding: const EdgeInsets.all(8),
+                  child: _buildProductImage(product),
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    nama,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+
+              // INFORMASI PRODUK
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      nama,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.3,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF26332D),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    harga,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: primaryColor,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.storefront_outlined,
-                        size: 13,
+
+                    const SizedBox(height: 6),
+
+                    Text(
+                      harga,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                         color: primaryColor,
                       ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          namaPenjual,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.black87,
+                    ),
+
+                    const SizedBox(height: 7),
+
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.storefront_outlined,
+                          size: 13,
+                          color: Colors.grey.shade600,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            namaPenjual,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey.shade600,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
   // ==========================================
-  // BUILD
+  // KOLOM PENCARIAN MINIMALIS
+  // ==========================================
+  Widget _buildSearchField() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
+      child: TextField(
+        controller: _searchController,
+        onChanged: (value) {
+          setState(() {
+            _searchQuery = value.trim().toLowerCase();
+          });
+        },
+        style: const TextStyle(fontSize: 13, color: Color(0xFF26332D)),
+        decoration: InputDecoration(
+          hintText: 'Cari ${widget.kategori}',
+          hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF929D96)),
+          prefixIcon: Icon(Icons.search_rounded, size: 21, color: primaryColor),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? IconButton(
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() {
+                      _searchQuery = '';
+                    });
+                  },
+                  icon: const Icon(Icons.close_rounded, size: 19),
+                )
+              : null,
+          filled: true,
+          fillColor: Colors.white,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none,
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFFE5EBE7)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: primaryColor, width: 1),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ==========================================
+  // STATUS KOSONG
+  // ==========================================
+  Widget _buildEmptyState({required IconData icon, required String message}) {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 100),
+        Icon(icon, size: 52, color: Colors.grey.shade400),
+        const SizedBox(height: 14),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 13,
+              color: Colors.black54,
+              height: 1.5,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // BUILD DAFTAR PRODUK
+  // ==========================================
+  Widget _buildProductList() {
+    return FutureBuilder<List<Map<String, String>>>(
+      future: _produkFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return Center(
+            child: CircularProgressIndicator(
+              color: primaryColor,
+              strokeWidth: 2.5,
+            ),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              const SizedBox(height: 100),
+              Icon(
+                Icons.wifi_off_outlined,
+                size: 48,
+                color: Colors.grey.shade400,
+              ),
+              const SizedBox(height: 12),
+              const Center(
+                child: Text(
+                  'Produk gagal dimuat.',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Center(
+                child: TextButton.icon(
+                  onPressed: _refreshProduk,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Coba Lagi'),
+                  style: TextButton.styleFrom(foregroundColor: primaryColor),
+                ),
+              ),
+            ],
+          );
+        }
+
+        final semuaProduk = snapshot.data ?? [];
+
+        // PENCARIAN BERDASARKAN NAMA PRODUK DAN PENJUAL
+        final hasilPencarian = semuaProduk.where((product) {
+          final nama = (product['nama_produk'] ?? '').toLowerCase();
+          final penjual = (product['nama_penjual'] ?? '').toLowerCase();
+
+          return nama.contains(_searchQuery) || penjual.contains(_searchQuery);
+        }).toList();
+
+        if (hasilPencarian.isEmpty) {
+          return _buildEmptyState(
+            icon: Icons.inventory_2_outlined,
+            message: _searchQuery.isNotEmpty
+                ? 'Produk tidak ditemukan.\nCoba kata kunci lainnya.'
+                : 'Belum ada produk ${widget.kategori} yang tersedia.',
+          );
+        }
+
+        return GridView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 20),
+          itemCount: hasilPencarian.length,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 0.70,
+          ),
+          itemBuilder: (context, index) {
+            return _buildProductCard(hasilPencarian[index]);
+          },
+        );
+      },
+    );
+  }
+
+  // ==========================================
+  // BUILD UTAMA
   // ==========================================
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: backgroundColor,
+
+      // APP BAR
       appBar: AppBar(
         backgroundColor: Colors.white,
-        foregroundColor: Colors.black87,
+        foregroundColor: const Color(0xFF26332D),
         elevation: 0,
+        scrolledUnderElevation: 0,
+        titleSpacing: 16,
         title: Text(
           widget.kategori,
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
       ),
+
       body: SafeArea(
         child: Column(
           children: [
-            // PENCARIAN DALAM KATEGORI
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: TextField(
-                controller: _searchController,
-                onChanged: (value) {
-                  setState(() {
-                    _searchQuery = value.trim().toLowerCase();
-                  });
-                },
-                decoration: InputDecoration(
-                  hintText: 'Cari ${widget.kategori}',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() {
-                              _searchQuery = '';
-                            });
-                          },
-                          icon: const Icon(Icons.close),
-                        )
-                      : null,
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide(color: primaryColor),
-                  ),
-                ),
-              ),
-            ),
+            // PENCARIAN
+            _buildSearchField(),
 
-            // DAFTAR PRODUK
+            // DAFTAR PRODUK DAN REFRESH
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _refreshProduk,
                 color: primaryColor,
-                child: FutureBuilder<List<Map<String, String>>>(
-                  future: _produkFuture,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return Center(
-                        child: CircularProgressIndicator(color: primaryColor),
-                      );
-                    }
-
-                    if (snapshot.hasError) {
-                      return ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: [
-                          const SizedBox(height: 120),
-                          const Icon(
-                            Icons.wifi_off_outlined,
-                            size: 50,
-                            color: Colors.grey,
-                          ),
-                          const SizedBox(height: 12),
-                          const Center(child: Text('Produk gagal dimuat.')),
-                          Center(
-                            child: TextButton(
-                              onPressed: _refreshProduk,
-                              child: const Text('Coba Lagi'),
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-
-                    final semuaProduk = snapshot.data ?? [];
-
-                    final hasilPencarian = semuaProduk.where((product) {
-                      final nama = (product['nama_produk'] ?? '').toLowerCase();
-                      final penjual = (product['nama_penjual'] ?? '')
-                          .toLowerCase();
-
-                      return nama.contains(_searchQuery) ||
-                          penjual.contains(_searchQuery);
-                    }).toList();
-
-                    if (hasilPencarian.isEmpty) {
-                      return ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        children: [
-                          const SizedBox(height: 120),
-                          Icon(
-                            Icons.inventory_2_outlined,
-                            size: 55,
-                            color: Colors.grey.shade400,
-                          ),
-                          const SizedBox(height: 12),
-                          Center(
-                            child: Text(
-                              _searchQuery.isNotEmpty
-                                  ? 'Produk tidak ditemukan.'
-                                  : 'Belum ada produk ${widget.kategori}.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: Colors.black54,
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-
-                    return GridView.builder(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(16),
-                      itemCount: hasilPencarian.length,
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
-                            crossAxisSpacing: 14,
-                            mainAxisSpacing: 14,
-                            childAspectRatio: 0.68,
-                          ),
-                      itemBuilder: (context, index) {
-                        return _buildProductCard(hasilPencarian[index]);
-                      },
-                    );
-                  },
-                ),
+                backgroundColor: Colors.white,
+                child: _buildProductList(),
               ),
             ),
           ],

@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'laporan_penjualan_screen.dart';
 import 'pengaturan_akun_screen.dart';
+import 'stok_produk_screen.dart';
 
 class DashboardPenjualScreen extends StatefulWidget {
   final VoidCallback onKelolaProduk;
@@ -30,7 +31,9 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
     _ringkasanFuture = _ambilRingkasanProduk();
   }
 
-  // Mengambil data produk milik penjual yang sedang login.
+  // =========================================================
+  // MENGAMBIL DATA PRODUK, STOK, PESANAN, DAN PENJUALAN
+  // =========================================================
   Future<Map<String, int>> _ambilRingkasanProduk() async {
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
@@ -39,6 +42,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
       throw Exception('Sesi login tidak ditemukan. Silakan login kembali.');
     }
 
+    // Mengambil produk milik penjual yang sedang login.
     final response = await supabase
         .from('products')
         .select('id, stok')
@@ -54,10 +58,56 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
       totalStok += (item['stok'] as num?)?.toInt() ?? 0;
     }
 
-    return {'totalProduk': produk.length, 'totalStok': totalStok};
+    int pesananBaru = 0;
+    int totalPenjualan = 0;
+
+    // Mengambil ringkasan dari tabel rincian pesanan.
+    try {
+      final responsePesanan = await supabase
+          .from('order_items')
+          .select('id, order_id, status, subtotal')
+          .eq('seller_id', user.id);
+
+      final List<Map<String, dynamic>> daftarPesanan =
+          List<Map<String, dynamic>>.from(responsePesanan);
+
+      final Set<String> idPesananBaru = {};
+
+      for (final item in daftarPesanan) {
+        final status = (item['status'] ?? '').toString().toLowerCase().trim();
+
+        final orderId = (item['order_id'] ?? '').toString();
+
+        // Menghitung pesanan baru yang masih menunggu.
+        if ((status == 'pending' || status == 'menunggu') &&
+            orderId.isNotEmpty) {
+          idPesananBaru.add(orderId);
+        }
+
+        // Menjumlahkan subtotal, kecuali item yang dibatalkan.
+        if (status != 'cancelled' &&
+            status != 'canceled' &&
+            status != 'dibatalkan') {
+          totalPenjualan += (item['subtotal'] as num?)?.toInt() ?? 0;
+        }
+      }
+
+      pesananBaru = idPesananBaru.length;
+    } catch (error) {
+      debugPrint('Gagal mengambil ringkasan pesanan: $error');
+    }
+
+    return {
+      'totalProduk': produk.length,
+      'totalStok': totalStok,
+      'pesananBaru': pesananBaru,
+      'totalPenjualan': totalPenjualan,
+    };
   }
 
-  // Memuat ulang data dashboard.
+  // =========================================================
+  // MEMUAT ULANG DATA DASHBOARD
+  // =========================================================
   Future<void> _muatUlang() async {
     setState(() {
       _ringkasanFuture = _ambilRingkasanProduk();
@@ -70,6 +120,53 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
     }
   }
 
+  // =========================================================
+  // NAVIGASI KE HALAMAN PERSEDIAAN STOK
+  // =========================================================
+  void _bukaHalamanStok() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const StokProdukScreen()),
+    );
+  }
+
+  // =========================================================
+  // NAVIGASI KE LAPORAN PENJUALAN
+  // =========================================================
+  void _bukaLaporanPenjualan() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => LaporanPenjualanScreen()),
+    );
+  }
+
+  // =========================================================
+  // NAVIGASI KE PENGATURAN AKUN
+  // =========================================================
+  void _bukaPengaturanAkun() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => PengaturanAkunScreen()),
+    );
+  }
+
+  // =========================================================
+  // FORMAT RUPIAH
+  // =========================================================
+  String _formatRupiah(int nilai) {
+    final angka = nilai.toString();
+
+    final hasil = angka.replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (match) => '.',
+    );
+
+    return 'Rp $hasil';
+  }
+
+  // =========================================================
+  // TAMPILAN DASHBOARD
+  // =========================================================
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -81,10 +178,9 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
-            // ==========================================
-            // SAMBUTAN PENJUAL
-            // ==========================================
+            // HEADER DASHBOARD.
             Container(
+              width: double.infinity,
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 color: hijau,
@@ -93,45 +189,36 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
               child: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.storefront_outlined,
-                    color: Colors.white,
-                    size: 38,
-                  ),
-                  SizedBox(height: 12),
                   Text(
-                    'Selamat Datang, Penjual!',
+                    'Dashboard Penjual',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 20,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   SizedBox(height: 8),
                   Text(
-                    'Kelola produk dan pesanan UMKM kamu '
-                    'dalam satu tempat.',
+                    'Pantau produk, pesanan, dan penjualan toko Anda.',
                     style: TextStyle(color: Colors.white, fontSize: 13),
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 12),
 
             _judulBagian('Ringkasan Toko'),
 
-            const SizedBox(height: 12),
-
-            // ==========================================
-            // RINGKASAN DATA SUPABASE
-            // ==========================================
+            // =================================================
+            // KARTU RINGKASAN
+            // =================================================
             FutureBuilder<Map<String, int>>(
               future: _ringkasanFuture,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 32),
+                    padding: EdgeInsets.all(30),
                     child: Center(
                       child: CircularProgressIndicator(color: hijau),
                     ),
@@ -143,8 +230,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE7ECE8)),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: Column(
                       children: [
@@ -155,21 +241,15 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
                         ),
                         const SizedBox(height: 8),
                         const Text(
-                          'Data produk gagal dimuat.',
+                          'Data dashboard gagal dimuat.',
                           textAlign: TextAlign.center,
                         ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Periksa koneksi, sesi login, dan '
-                          'izin akses tabel products di Supabase.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: Colors.grey),
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton.icon(
+                        TextButton(
                           onPressed: _muatUlang,
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('Coba Lagi'),
+                          child: const Text(
+                            'Coba Lagi',
+                            style: TextStyle(color: hijau),
+                          ),
                         ),
                       ],
                     ),
@@ -177,17 +257,26 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
                 }
 
                 final data =
-                    snapshot.data ?? {'totalProduk': 0, 'totalStok': 0};
+                    snapshot.data ??
+                    {
+                      'totalProduk': 0,
+                      'totalStok': 0,
+                      'pesananBaru': 0,
+                      'totalPenjualan': 0,
+                    };
 
                 return Column(
                   children: [
+                    // BARIS PERTAMA.
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: _kartuRingkasan(
                             ikon: Icons.inventory_2_outlined,
                             judul: 'Total Produk',
-                            nilai: '${data['totalProduk']}',
+                            nilai: '${data['totalProduk'] ?? 0}',
+                            aksi: widget.onKelolaProduk,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -195,7 +284,8 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
                           child: _kartuRingkasan(
                             ikon: Icons.inventory_outlined,
                             judul: 'Total Stok',
-                            nilai: '${data['totalStok']}',
+                            nilai: '${data['totalStok'] ?? 0} unit',
+                            aksi: _bukaHalamanStok,
                           ),
                         ),
                       ],
@@ -203,21 +293,25 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
 
                     const SizedBox(height: 12),
 
+                    // BARIS KEDUA.
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: _kartuRingkasan(
                             ikon: Icons.shopping_bag_outlined,
                             judul: 'Pesanan Baru',
-                            nilai: '—',
+                            nilai: '${data['pesananBaru'] ?? 0}',
+                            aksi: widget.onPesananMasuk,
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _kartuRingkasan(
-                            ikon: Icons.payments_outlined,
-                            judul: 'Penjualan',
-                            nilai: '—',
+                            ikon: Icons.trending_up,
+                            judul: 'Total Penjualan',
+                            nilai: _formatRupiah(data['totalPenjualan'] ?? 0),
+                            aksi: _bukaLaporanPenjualan,
                           ),
                         ),
                       ],
@@ -227,131 +321,135 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
               },
             ),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
 
-            _judulBagian('Menu Pengelolaan'),
+            _judulBagian('Menu Penjual'),
 
-            const SizedBox(height: 12),
-
-            // ==========================================
-            // KELOLA PRODUK
-            // ==========================================
+            // MENU KELOLA PRODUK.
             _kartuMenu(
-              ikon: Icons.add_box_outlined,
+              ikon: Icons.inventory_2_outlined,
               judul: 'Kelola Produk',
-              deskripsi: 'Tambah dan atur produk UMKM',
+              deskripsi: 'Tambah, ubah, dan kelola produk toko.',
               aksi: widget.onKelolaProduk,
             ),
 
-            // ==========================================
-            // PESANAN MASUK
-            // ==========================================
+            // MENU PESANAN MASUK.
             _kartuMenu(
-              ikon: Icons.receipt_long_outlined,
+              ikon: Icons.shopping_bag_outlined,
               judul: 'Pesanan Masuk',
-              deskripsi: 'Lihat pesanan dari pembeli',
+              deskripsi: 'Lihat dan kelola pesanan pembeli.',
               aksi: widget.onPesananMasuk,
             ),
 
-            // ==========================================
-            // LAPORAN PENJUALAN
-            // ==========================================
+            // MENU LAPORAN PENJUALAN.
             _kartuMenu(
               ikon: Icons.bar_chart_outlined,
               judul: 'Laporan Penjualan',
-              deskripsi: 'Lihat rekap transaksi dan produk terjual',
-              aksi: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const LaporanPenjualanScreen(),
-                  ),
-                );
-              },
+              deskripsi: 'Lihat laporan penjualan toko.',
+              aksi: _bukaLaporanPenjualan,
             ),
 
-            // ==========================================
-            // PROFIL TOKO
-            // ==========================================
+            // MENU PROFIL TOKO.
             _kartuMenu(
-              ikon: Icons.store_outlined,
+              ikon: Icons.storefront_outlined,
               judul: 'Profil Toko',
-              deskripsi: 'Atur informasi usaha kamu',
+              deskripsi: 'Buka menu Toko Saya pada navigasi bawah.',
               aksi: () {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Pilih menu Toko Saya di navigasi bawah.'),
+                    content: Text(
+                      'Silakan pilih menu Toko Saya pada navigasi bawah.',
+                    ),
                   ),
                 );
               },
             ),
 
-            // ==========================================
-            // PENGATURAN AKUN
-            // ==========================================
+            // MENU PENGATURAN AKUN.
             _kartuMenu(
               ikon: Icons.settings_outlined,
               judul: 'Pengaturan Akun',
-              deskripsi: 'Kelola akun dan keamanan',
-              aksi: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const PengaturanAkunScreen(),
-                  ),
-                );
-              },
+              deskripsi: 'Kelola pengaturan akun penjual.',
+              aksi: _bukaPengaturanAkun,
             ),
+
+            const SizedBox(height: 20),
           ],
         ),
       ),
     );
   }
 
-  // ==========================================
+  // =========================================================
   // JUDUL BAGIAN
-  // ==========================================
+  // =========================================================
   Widget _judulBagian(String judul) {
-    return Text(
-      judul,
-      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 10),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          judul,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: hijau,
+          ),
+        ),
+      ),
     );
   }
 
-  // ==========================================
-  // KARTU RINGKASAN
-  // ==========================================
+  // =========================================================
+  // KARTU RINGKASAN YANG BISA DITEKAN
+  // =========================================================
   Widget _kartuRingkasan({
     required IconData ikon,
     required String judul,
     required String nilai,
+    required VoidCallback aksi,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE7ECE8)),
+    return Card(
+      color: Colors.white,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xFFE7ECE8)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(ikon, color: hijau, size: 26),
-          const SizedBox(height: 12),
-          Text(
-            nilai,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: aksi,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(ikon, color: hijau, size: 26),
+              const SizedBox(height: 12),
+              Text(
+                judul,
+                style: const TextStyle(fontSize: 13, color: Colors.black54),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                nilai,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: hijau,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(judul, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-        ],
+        ),
       ),
     );
   }
 
-  // ==========================================
+  // =========================================================
   // KARTU MENU
-  // ==========================================
+  // =========================================================
   Widget _kartuMenu({
     required IconData ikon,
     required String judul,

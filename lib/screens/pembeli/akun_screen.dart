@@ -1,503 +1,652 @@
-import 'package:edmanagement/screens/pembeli/edit_akun_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'edit_akun_screen.dart';
 import 'pesanan_saya_screen.dart';
 import 'alamat_saya_screen.dart';
+import 'cart_screen.dart';
 
-class AkunScreen extends StatelessWidget {
-  final String nama;
-  final String email;
+class AkunScreen extends StatefulWidget {
+  final String? nama;
+  final String? email;
   final bool showScaffold;
-
-  // Callback untuk memberi tahu HomeScreen
-  // bahwa data akun sudah diperbarui.
-  final Future<void> Function()? onProfileUpdated;
+  final VoidCallback? onProfileUpdated;
 
   const AkunScreen({
     super.key,
-    this.nama = 'Pengguna',
-    this.email = '',
+    this.nama,
+    this.email,
     this.showScaffold = true,
     this.onProfileUpdated,
   });
 
-  final Color primaryColor = const Color(0xFF006B42);
-  final Color backgroundColor = const Color(0xFFF7F0ED);
+  @override
+  State<AkunScreen> createState() => _AkunScreenState();
+}
 
-  // =========================
-  // LOGOUT
-  // =========================
-  Future<void> _logout(BuildContext context) async {
-    try {
-      await Supabase.instance.client.auth.signOut();
+class _AkunScreenState extends State<AkunScreen> {
+  static const Color primaryColor = Color(0xFF006B42);
+  static const Color backgroundColor = Color(0xFFF5F7F6);
 
-      if (!context.mounted) return;
+  final SupabaseClient _supabase = Supabase.instance.client;
 
-      Navigator.pushNamedAndRemoveUntil(
-        context,
-        '/',
-        (route) => false,
-      );
-    } catch (e) {
-      if (!context.mounted) return;
+  String _nama = 'Pengguna';
+  String _email = '';
+  String _alamat = '';
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Gagal keluar: $e'),
-        ),
-      );
-    }
-  }
+  int _jumlahPesanan = 0;
+  int _jumlahKeranjang = 0;
 
-  // =========================
-  // EDIT AKUN
-  // =========================
-  Future<void> _editAkun(BuildContext context) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const EditAkunScreen(),
-      ),
-    );
-
-    // Setelah kembali dari EditAkunScreen,
-    // ambil kembali data terbaru dari Supabase.
-    await onProfileUpdated?.call();
-  }
+  bool _isLoading = true;
 
   @override
-  Widget build(BuildContext context) {
-    final content = SingleChildScrollView(
-      child: Column(
-        children: [
-          // =========================
-          // HEADER AKUN
-          // =========================
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                height: 180,
-                width: double.infinity,
-                color: primaryColor,
-                padding: const EdgeInsets.only(
-                  left: 24,
-                  right: 24,
-                  top: 48,
-                ),
-                child: Row(
-                  mainAxisAlignment:
-                      MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Akun',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.settings_outlined,
-                        color: Colors.white,
-                      ),
-                      onPressed: () {},
-                    ),
-                  ],
-                ),
-              ),
+  void initState() {
+    super.initState();
 
-              // =========================
-              // KARTU PROFIL
-              // =========================
-              Padding(
-                padding: const EdgeInsets.only(
-                  top: 100,
-                  left: 20,
-                  right: 20,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius:
-                        BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: 0.05,
-                        ),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          const CircleAvatar(
-                            radius: 28,
-                            backgroundColor:
-                                Color(0xFFE0E0E0),
-                            child: Icon(
-                              Icons.person,
-                              color: Colors.grey,
-                              size: 30,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
+    _nama = widget.nama ?? 'Pengguna';
+    _email = widget.email ?? '';
 
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  nama,
-                                  maxLines: 1,
-                                  overflow:
-                                      TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight:
-                                        FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  email.isEmpty
-                                      ? 'Email belum tersedia'
-                                      : email,
-                                  maxLines: 1,
-                                  overflow:
-                                      TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: Colors.blue,
-                                    decoration:
-                                        TextDecoration.underline,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // =========================
-                      // STATISTIK
-                      // =========================
-                      Row(
-                        mainAxisAlignment:
-                            MainAxisAlignment.spaceEvenly,
-                        children: [
-                          _buildStatItem(
-                            icon: Icons
-                                .shopping_bag_outlined,
-                            count: '4',
-                            label: 'Pesanan',
-                          ),
-                          Container(
-                            height: 24,
-                            width: 1,
-                            color: Colors.grey.shade300,
-                          ),
-                          _buildStatItem(
-                            icon:
-                                Icons.favorite_border,
-                            count: '2',
-                            label: 'Keranjang',
-                          ),
-                          Container(
-                            height: 24,
-                            width: 1,
-                            color: Colors.grey.shade300,
-                          ),
-                          _buildStatItem(
-                            icon: Icons
-                                .location_on_outlined,
-                            count: '',
-                            label: 'Alamat',
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 24),
-
-          // =========================
-          // MENU SAYA
-          // =========================
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Menu Saya',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius:
-                        BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    children: [
-                      _buildMenuItem(
-                        'Pesanan Saya',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  const PesananSayaScreen(),
-                            ),
-                          );
-                        },
-                      ),
-
-                      _buildDivider(),
-
-                      _buildMenuItem(
-                        'Keranjang',
-                        onTap: () {},
-                      ),
-
-                      _buildDivider(),
-
-                      _buildMenuItem(
-                        'Alamat',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  const AlamatSayaScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 24),
-
-          // =========================
-          // PENGATURAN
-          // =========================
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Pengaturan',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius:
-                        BorderRadius.circular(16),
-                  ),
-                  child: Column(
-                    children: [
-                      _buildMenuItem(
-                        'Akun',
-                        onTap: () {
-                          _editAkun(context);
-                        },
-                      ),
-
-                      _buildDivider(),
-
-                      _buildMenuItem(
-                        'Tentang Aplikasi',
-                        onTap: () {},
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 32),
-
-          // =========================
-          // TOMBOL KELUAR
-          // =========================
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 20),
-            child: SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                onPressed: () {
-                  _logout(context);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(24),
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment:
-                      MainAxisAlignment.start,
-                  children: const [
-                    SizedBox(width: 12),
-                    Icon(
-                      Icons.logout,
-                      color: Colors.red,
-                    ),
-                    SizedBox(width: 12),
-                    Text(
-                      'Keluar',
-                      style: TextStyle(
-                        color: Colors.red,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 40),
-        ],
-      ),
-    );
-
-    // Jika dipanggil sebagai halaman sendiri
-    if (showScaffold) {
-      return Scaffold(
-        backgroundColor: backgroundColor,
-        body: content,
-      );
-    }
-
-    // Jika dipanggil dari HomeScreen
-    return Container(
-      color: backgroundColor,
-      child: SafeArea(
-        top: false,
-        child: content,
-      ),
-    );
+    _loadDataAkun();
   }
 
-  // =========================
-  // STAT ITEM
-  // =========================
-  Widget _buildStatItem({
-    required IconData icon,
-    required String count,
-    required String label,
-  }) {
-    return Row(
-      children: [
-        Icon(
-          icon,
-          size: 22,
-          color: primaryColor,
-        ),
-        const SizedBox(width: 6),
-        Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
-          children: [
-            if (count.isNotEmpty)
-              Text(
-                count,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
+  // =========================================================
+  // MEMUAT DATA AKUN
+  // =========================================================
+  Future<void> _loadDataAkun() async {
+    final user = _supabase.auth.currentUser;
+
+    if (user == null) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+      });
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+      });
+    }
+
+    try {
+      final profile = await _supabase
+          .from('profiles')
+          .select('nama, email, alamat')
+          .eq('id', user.id)
+          .maybeSingle();
+
+      if (profile != null && mounted) {
+        setState(() {
+          _nama = (profile['nama'] ?? widget.nama ?? 'Pengguna').toString();
+
+          _email = (profile['email'] ?? user.email ?? '').toString();
+
+          _alamat = (profile['alamat'] ?? '').toString();
+        });
+      } else if (mounted) {
+        setState(() {
+          _email = user.email ?? widget.email ?? '';
+        });
+      }
+    } catch (e) {
+      debugPrint('Gagal memuat profil: $e');
+    }
+
+    // =======================================================
+    // MEMUAT JUMLAH PESANAN
+    // =======================================================
+    try {
+      final pesanan = await _supabase
+          .from('orders')
+          .select('id')
+          .eq('buyer_id', user.id);
+
+      if (mounted) {
+        setState(() {
+          _jumlahPesanan = (pesanan as List).length;
+        });
+      }
+    } catch (e) {
+      debugPrint('Gagal memuat jumlah pesanan: $e');
+    }
+
+    // =======================================================
+    // MEMUAT JUMLAH PRODUK DALAM KERANJANG
+    // =======================================================
+    try {
+      final keranjang = await _supabase
+          .from('cart_items')
+          .select('quantity')
+          .eq('buyer_id', user.id);
+
+      int total = 0;
+
+      for (final item in keranjang as List) {
+        final quantity = item['quantity'];
+
+        if (quantity is num) {
+          total += quantity.toInt();
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _jumlahKeranjang = total;
+        });
+      }
+    } catch (e) {
+      debugPrint('Gagal memuat jumlah keranjang: $e');
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  // =========================================================
+  // EDIT AKUN
+  // =========================================================
+  Future<void> _editAkun() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => EditAkunScreen()),
+    );
+
+    if (!mounted) return;
+
+    await _loadDataAkun();
+
+    widget.onProfileUpdated?.call();
+  }
+
+  // =========================================================
+  // PESANAN SAYA
+  // =========================================================
+  Future<void> _bukaPesanan() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => PesananSayaScreen()),
+    );
+
+    if (!mounted) return;
+
+    await _loadDataAkun();
+  }
+
+  // =========================================================
+  // KERANJANG
+  // =========================================================
+  Future<void> _bukaKeranjang() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => CartScreen()),
+    );
+
+    if (!mounted) return;
+
+    await _loadDataAkun();
+  }
+
+  // =========================================================
+  // ALAMAT SAYA
+  // =========================================================
+  Future<void> _bukaAlamatSaya() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => AlamatSayaScreen()),
+    );
+
+    if (!mounted) return;
+
+    await _loadDataAkun();
+  }
+
+  // =========================================================
+  // LOGOUT
+  // =========================================================
+  Future<void> _logout() async {
+    final konfirmasi = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Keluar dari akun?'),
+          content: const Text('Apakah Anda yakin ingin keluar dari aplikasi?'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context, false);
+              },
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(context, true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                foregroundColor: Colors.white,
               ),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                color: Colors.black87,
-              ),
+              child: const Text('Keluar'),
             ),
           ],
+        );
+      },
+    );
+
+    if (konfirmasi != true) return;
+
+    try {
+      await _supabase.auth.signOut();
+
+      if (!mounted) return;
+
+      Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
+    } catch (e) {
+      debugPrint('Gagal logout: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Gagal keluar dari akun.')));
+    }
+  }
+
+  // =========================================================
+  // TENTANG APLIKASI
+  // =========================================================
+  void _tentangAplikasi() {
+    showAboutDialog(
+      context: context,
+      applicationName: 'ED Management',
+      applicationVersion: '1.0.0',
+      applicationIcon: const Icon(
+        Icons.shopping_bag_outlined,
+        color: primaryColor,
+        size: 40,
+      ),
+      applicationLegalese: 'Marketplace Produk UMKM',
+      children: const [
+        SizedBox(height: 12),
+        Text(
+          'ED Management merupakan aplikasi katalog dan '
+          'pemesanan produk UMKM.',
         ),
       ],
     );
   }
 
-  // =========================
-  // MENU ITEM
-  // =========================
-  Widget _buildMenuItem(
-    String title, {
+  // =========================================================
+  // WIDGET STATISTIK
+  // =========================================================
+  Widget _buildStatItem({
+    required IconData icon,
+    required String title,
+    required String value,
     required VoidCallback onTap,
   }) {
-    return ListTile(
-      title: Text(
-        title,
-        style: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            children: [
+              Icon(icon, color: primaryColor, size: 27),
+              const SizedBox(height: 7),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: primaryColor,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ],
+          ),
         ),
       ),
-      trailing: const Icon(
-        Icons.chevron_right,
-        color: Colors.black87,
-      ),
-      onTap: onTap,
     );
   }
 
-  // =========================
-  // DIVIDER
-  // =========================
+  // =========================================================
+  // WIDGET MENU
+  // =========================================================
+  Widget _buildMenuItem({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+    Color iconColor = primaryColor,
+    Color titleColor = Colors.black87,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: iconColor.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: iconColor, size: 22),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: titleColor,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.black54,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: Colors.black38),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDivider() {
-    return Divider(
+    return const Divider(
       height: 1,
-      thickness: 1,
-      color: Colors.grey.shade100,
-      indent: 16,
-      endIndent: 16,
+      indent: 68,
+      endIndent: 12,
+      color: Color(0xFFECEFED),
+    );
+  }
+
+  // =========================================================
+  // TAMPILAN UTAMA AKUN
+  // =========================================================
+  @override
+  Widget build(BuildContext context) {
+    final content = Container(
+      color: backgroundColor,
+      child: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: primaryColor))
+          : RefreshIndicator(
+              onRefresh: _loadDataAkun,
+              color: primaryColor,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  // HEADER
+                  const Text(
+                    'Akun Saya',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      color: primaryColor,
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // PROFIL
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.04),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                            color: primaryColor.withValues(alpha: 0.1),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.person_outline,
+                            color: primaryColor,
+                            size: 34,
+                          ),
+                        ),
+                        const SizedBox(width: 13),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _nama,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                _email,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black54,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              InkWell(
+                                onTap: _editAkun,
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.edit_outlined,
+                                      size: 15,
+                                      color: primaryColor,
+                                    ),
+                                    SizedBox(width: 5),
+                                    Text(
+                                      'Edit Profil',
+                                      style: TextStyle(
+                                        color: primaryColor,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // STATISTIK AWAL
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        _buildStatItem(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Pesanan',
+                          value: '$_jumlahPesanan',
+                          onTap: _bukaPesanan,
+                        ),
+                        _buildStatItem(
+                          icon: Icons.shopping_cart_outlined,
+                          title: 'Keranjang',
+                          value: '$_jumlahKeranjang',
+                          onTap: _bukaKeranjang,
+                        ),
+                        _buildStatItem(
+                          icon: Icons.location_on_outlined,
+                          title: 'Alamat',
+                          value: 'Atur',
+                          onTap: _bukaAlamatSaya,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 22),
+
+                  const Padding(
+                    padding: EdgeInsets.only(left: 4, bottom: 8),
+                    child: Text(
+                      'Menu Saya',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+
+                  // MENU SAYA
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      children: [
+                        _buildMenuItem(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'Pesanan Saya',
+                          subtitle: 'Lihat status dan riwayat pesanan',
+                          onTap: _bukaPesanan,
+                        ),
+                        _buildDivider(),
+                        _buildMenuItem(
+                          icon: Icons.shopping_cart_outlined,
+                          title: 'Keranjang',
+                          subtitle: 'Lihat produk yang akan dipesan',
+                          onTap: _bukaKeranjang,
+                        ),
+                        _buildDivider(),
+                        _buildMenuItem(
+                          icon: Icons.location_on_outlined,
+                          title: 'Alamat Saya',
+                          subtitle: _alamat.isNotEmpty
+                              ? _alamat
+                              : 'Kelola alamat Anda',
+                          onTap: _bukaAlamatSaya,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 22),
+
+                  const Padding(
+                    padding: EdgeInsets.only(left: 4, bottom: 8),
+                    child: Text(
+                      'Pengaturan',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+
+                  // PENGATURAN
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      children: [
+                        _buildMenuItem(
+                          icon: Icons.manage_accounts_outlined,
+                          title: 'Pengaturan Akun',
+                          subtitle: 'Ubah informasi profil Anda',
+                          onTap: _editAkun,
+                        ),
+                        _buildDivider(),
+                        _buildMenuItem(
+                          icon: Icons.info_outline,
+                          title: 'Tentang Aplikasi',
+                          subtitle: 'Informasi ED Management',
+                          onTap: _tentangAplikasi,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // KELUAR
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: _buildMenuItem(
+                      icon: Icons.logout,
+                      title: 'Keluar',
+                      subtitle: 'Keluar dari akun Anda',
+                      iconColor: Colors.red,
+                      titleColor: Colors.red,
+                      onTap: _logout,
+                    ),
+                  ),
+
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+    );
+
+    if (!widget.showScaffold) {
+      return content;
+    }
+
+    return Scaffold(
+      backgroundColor: backgroundColor,
+      body: SafeArea(child: content),
     );
   }
 }

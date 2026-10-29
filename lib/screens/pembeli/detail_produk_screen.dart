@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'cart_screen.dart';
+import 'cart_screen.dart' show CartScreen;
 import 'cart_service.dart';
+import 'checkout_screen.dart';
 import 'toko_penjual_screen.dart';
 import 'chat_penjual_screen.dart';
 
@@ -18,17 +19,50 @@ class DetailProductScreen extends StatefulWidget {
 class _DetailProductScreenState extends State<DetailProductScreen> {
   int _selectedVariantIndex = 0;
   int _quantity = 1;
+
   bool _isFavorite = false;
+  bool _isAddingToCart = false;
+  bool _isBuyingNow = false;
 
   final Color primaryColor = const Color(0xFF006B42);
-  final supabase = Supabase.instance.client;
+  final Color backgroundColor = const Color(0xFFF5F7F6);
+
+  final SupabaseClient supabase = Supabase.instance.client;
+
+  // =========================================================
+  // KONVERSI HARGA
+  // =========================================================
+
+  int _priceToInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+
+    final raw = value.toString().trim();
+
+    // Harga dari database biasanya berupa angka tanpa simbol Rp.
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9]'), '');
+
+    return int.tryParse(cleaned) ?? 0;
+  }
+
+  String _formatRupiah(dynamic value) {
+    final number = _priceToInt(value);
+
+    final formatted = number.toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (match) => '.',
+    );
+
+    return 'Rp$formatted';
+  }
 
   // =========================================================
   // MENGAMBIL VARIAN PRODUK
   // =========================================================
 
   List<String> _getVariants() {
-    final rawVariant = widget.product['varian'] ?? '';
+    final rawVariant = widget.product['varian']?.trim() ?? '';
 
     if (rawVariant.isEmpty || rawVariant == 'null' || rawVariant == '[]') {
       return [];
@@ -37,9 +71,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
     if (rawVariant.startsWith('[') && rawVariant.endsWith(']')) {
       final content = rawVariant.substring(1, rawVariant.length - 1);
 
-      if (content.trim().isEmpty) {
-        return [];
-      }
+      if (content.trim().isEmpty) return [];
 
       return content
           .split(',')
@@ -49,25 +81,6 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
     }
 
     return [rawVariant];
-  }
-
-  // =========================================================
-  // FORMAT HARGA
-  // =========================================================
-
-  String _formatRupiah(String value) {
-    final number =
-        double.tryParse(
-          value.replaceAll('Rp', '').replaceAll('.', '').trim(),
-        ) ??
-        0;
-
-    final formatted = number.toInt().toString().replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (match) => '.',
-    );
-
-    return 'Rp$formatted';
   }
 
   // =========================================================
@@ -228,7 +241,9 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         final reviews = snapshot.data ?? [];
 
         final ratings = reviews
-            .map((review) => int.tryParse(review['rating'].toString()) ?? 0)
+            .map(
+              (review) => int.tryParse(review['rating']?.toString() ?? '') ?? 0,
+            )
             .where((rating) => rating >= 1 && rating <= 5)
             .toList();
 
@@ -275,7 +290,9 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                                 final review = reviews[index];
 
                                 final rating =
-                                    int.tryParse(review['rating'].toString()) ??
+                                    int.tryParse(
+                                      review['rating']?.toString() ?? '',
+                                    ) ??
                                     0;
 
                                 final comment =
@@ -321,7 +338,8 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
               const Icon(Icons.star, color: Colors.amber, size: 16),
               const SizedBox(width: 4),
               Text(
-                '${average.toStringAsFixed(1)} (${ratings.length})',
+                '${average.toStringAsFixed(1)} '
+                '(${ratings.length})',
                 style: const TextStyle(fontSize: 11, color: Colors.black54),
               ),
               const SizedBox(width: 3),
@@ -334,7 +352,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // AKUN PENJUAL
+  // PROFIL PENJUAL
   // =========================================================
 
   Widget _buildSellerSection() {
@@ -344,7 +362,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
       return const SizedBox.shrink();
     }
 
-    return FutureBuilder<List<dynamic>>(
+    return FutureBuilder<dynamic>(
       future: supabase.rpc(
         'get_public_seller_profile',
         params: {'p_seller_id': sellerId},
@@ -378,21 +396,25 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
           );
         }
 
-        if (!snapshot.hasData || snapshot.data!.isEmpty) {
+        final rawData = snapshot.data;
+
+        if (rawData == null || rawData is! List || rawData.isEmpty) {
           return const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text('Data profil penjual tidak ditemukan.'),
           );
         }
 
-        final seller = Map<String, dynamic>.from(snapshot.data!.first as Map);
+        final seller = Map<String, dynamic>.from(rawData.first as Map);
 
         final namaPenjual = seller['nama']?.toString().trim().isNotEmpty == true
             ? seller['nama'].toString()
             : 'Penjual UMKM';
 
         final fotoProfil = seller['foto_profil']?.toString() ?? '';
+
         final alamatPenjual = seller['alamat']?.toString() ?? '';
+
         final nomorHp = seller['no_handphone']?.toString() ?? '';
 
         return Container(
@@ -436,7 +458,6 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: 'Chat penjual',
                     onPressed: () {
@@ -530,60 +551,180 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // TAMBAH PRODUK KE KERANJANG
+  // MENYIAPKAN DATA PRODUK
   // =========================================================
 
-  void _addToCart({
+  Map<String, dynamic> _buildOrderProduct({
     required String name,
-    required String price,
+    required int price,
     required String imagePath,
     required String selectedVariant,
-    required int stock,
   }) {
+    final productId = widget.product['id'] ?? '';
+
+    final variant = selectedVariant.isNotEmpty ? selectedVariant : 'Default';
+
+    return {
+      ...widget.product,
+      'id': productId,
+      'product_id': productId,
+      'seller_id': widget.product['seller_id'] ?? '',
+      'name': name,
+      'nama_produk': name,
+      'price': price,
+      'harga': price.toString(),
+      'image': imagePath,
+      'foto_url': imagePath,
+      'variant': variant,
+      'varian': variant,
+      'quantity': _quantity,
+      'isSelected': true,
+      'subtotal': price * _quantity,
+      'store_name':
+          widget.product['store_name'] ??
+          widget.product['nama_penjual'] ??
+          'Penjual UMKM',
+    };
+  }
+
+  // =========================================================
+  // VALIDASI SEBELUM MEMBELI
+  // =========================================================
+
+  bool _validatePurchase(int stock) {
+    if (supabase.auth.currentUser == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Silakan login terlebih dahulu.')),
+      );
+      return false;
+    }
+
     if (stock <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Stok produk sedang habis.')),
       );
-      return;
+      return false;
     }
 
     if (_quantity < 1 || _quantity > stock) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Jumlah produk harus antara 1 dan $stock.')),
       );
-      return;
+      return false;
     }
 
-    // Semua field produk asli tetap dipertahankan.
-    // Field tambahan menyamakan format dengan CartService.
-    final Map<String, dynamic> productToCart = {
-      ...widget.product,
-      'name': name,
-      'nama_produk': name,
-      'price': price,
-      'image': imagePath,
-      'variant': selectedVariant.isNotEmpty ? selectedVariant : 'Default',
-    };
+    final productId = widget.product['id'] ?? '';
 
-    // Produk hanya dimasukkan satu kali ke penyimpanan bersama.
-    CartService.instance.addProduct(productToCart, quantity: _quantity);
+    if (productId.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ID produk tidak ditemukan.')),
+      );
+      return false;
+    }
 
-    if (!mounted) return;
+    return true;
+  }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$name berhasil ditambahkan ke keranjang.'),
-        backgroundColor: primaryColor,
-        duration: const Duration(seconds: 2),
-      ),
-    );
+  // =========================================================
+  // MASUKKAN KE KERANJANG
+  // =========================================================
 
-    // Buka keranjang tanpa mengirim ulang addedProduct.
-    // Dengan begitu, produk tidak terhitung dua kali.
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const CartScreen()),
-    );
+  Future<void> _addToCart({
+    required String name,
+    required int price,
+    required String imagePath,
+    required String selectedVariant,
+    required int stock,
+  }) async {
+    if (_isAddingToCart || _isBuyingNow) return;
+    if (!_validatePurchase(stock)) return;
+
+    setState(() => _isAddingToCart = true);
+
+    try {
+      final product = _buildOrderProduct(
+        name: name,
+        price: price,
+        imagePath: imagePath,
+        selectedVariant: selectedVariant,
+      );
+
+      CartService.instance.addProduct(product, quantity: _quantity);
+
+      await CartService.instance.waitForPendingSaves();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$name ditambahkan ke keranjang.'),
+          backgroundColor: primaryColor,
+        ),
+      );
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const CartScreen()),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memproses keranjang: $error')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isAddingToCart = false);
+      }
+    }
+  }
+
+  // =========================================================
+  // BELI SEKARANG
+  // =========================================================
+
+  Future<void> _beliSekarang({
+    required String name,
+    required int price,
+    required String imagePath,
+    required String selectedVariant,
+    required int stock,
+  }) async {
+    if (_isAddingToCart || _isBuyingNow) return;
+    if (!_validatePurchase(stock)) return;
+
+    setState(() => _isBuyingNow = true);
+
+    try {
+      final orderProduct = _buildOrderProduct(
+        name: name,
+        price: price,
+        imagePath: imagePath,
+        selectedVariant: selectedVariant,
+      );
+
+      if (!mounted) return;
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CheckoutScreen(
+            totalPrice: price * _quantity,
+            orderItems: [orderProduct],
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal membuka checkout: $error')));
+    } finally {
+      if (mounted) {
+        setState(() => _isBuyingNow = false);
+      }
+    }
   }
 
   // =========================================================
@@ -597,15 +738,17 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         widget.product['name'] ??
         'Detail Produk';
 
-    final String price =
-        widget.product['price'] ??
-        _formatRupiah(widget.product['harga'] ?? '0');
-
     final String imagePath =
         widget.product['image'] ?? widget.product['foto_url'] ?? '';
 
     final String description =
         widget.product['deskripsi'] ?? widget.product['description'] ?? '';
+
+    final int priceValue = _priceToInt(
+      widget.product['harga'] ?? widget.product['price'] ?? '0',
+    );
+
+    final String price = _formatRupiah(priceValue);
 
     final List<String> variants = _getVariants();
 
@@ -619,7 +762,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         : '';
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F6),
+      backgroundColor: backgroundColor,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
@@ -672,7 +815,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
 
             const SizedBox(height: 8),
 
-            // HARGA PRODUK
+            // HARGA
             Text(
               price,
               style: TextStyle(
@@ -684,7 +827,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
 
             const SizedBox(height: 8),
 
-            // STOK PRODUK
+            // STOK
             Row(
               children: [
                 Icon(
@@ -729,7 +872,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
               ),
             ),
 
-            // VARIAN PRODUK
+            // VARIAN
             if (variants.isNotEmpty) ...[
               const SizedBox(height: 22),
               const Text(
@@ -741,7 +884,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: List.generate(variants.length, (index) {
-                  final bool selected = _selectedVariantIndex == index;
+                  final selected = _selectedVariantIndex == index;
 
                   return ChoiceChip(
                     label: Text(variants[index]),
@@ -774,9 +917,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                   icon: Icons.remove,
                   onTap: () {
                     if (_quantity > 1) {
-                      setState(() {
-                        _quantity--;
-                      });
+                      setState(() => _quantity--);
                     }
                   },
                 ),
@@ -795,21 +936,56 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                   icon: Icons.add,
                   onTap: () {
                     if (_quantity < stock) {
-                      setState(() {
-                        _quantity++;
-                      });
+                      setState(() => _quantity++);
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Jumlah sudah mencapai stok tersedia.'),
+                        ),
+                      );
                     }
                   },
                 ),
               ],
             ),
 
-            const SizedBox(height: 30),
+            const SizedBox(height: 20),
+
+            // SUBTOTAL
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Subtotal',
+                    style: TextStyle(fontSize: 14, color: Colors.black54),
+                  ),
+                  Text(
+                    _formatRupiah(priceValue * _quantity),
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: primaryColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 20),
           ],
         ),
       ),
 
-      // TOMBOL TAMBAH KE KERANJANG
+      // =====================================================
+      // TOMBOL KERANJANG DAN BELI SEKARANG
+      // =====================================================
       bottomNavigationBar: Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
         decoration: const BoxDecoration(
@@ -823,38 +999,92 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
           ],
         ),
         child: SafeArea(
-          child: SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: Colors.grey,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          child: Row(
+            children: [
+              // TOMBOL KERANJANG
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: canBuy && !_isAddingToCart && !_isBuyingNow
+                        ? () {
+                            _addToCart(
+                              name: name,
+                              price: priceValue,
+                              imagePath: imagePath,
+                              selectedVariant: selectedVariant,
+                              stock: stock,
+                            );
+                          }
+                        : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: primaryColor,
+                      side: BorderSide(color: primaryColor),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: _isAddingToCart
+                        ? const SizedBox(
+                            height: 17,
+                            width: 17,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.shopping_cart_outlined, size: 19),
+                    label: Text(
+                      _isAddingToCart ? 'Menyimpan...' : 'Keranjang',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
                 ),
               ),
-              onPressed: canBuy
-                  ? () {
-                      _addToCart(
-                        name: name,
-                        price: price,
-                        imagePath: imagePath,
-                        selectedVariant: selectedVariant,
-                        stock: stock,
-                      );
-                    }
-                  : null,
-              icon: const Icon(Icons.shopping_cart_outlined),
-              label: Text(
-                canBuy ? 'Tambah ke Keranjang' : 'Stok Habis',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
+
+              const SizedBox(width: 10),
+
+              // TOMBOL BELI SEKARANG
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: ElevatedButton(
+                    onPressed: canBuy && !_isAddingToCart && !_isBuyingNow
+                        ? () {
+                            _beliSekarang(
+                              name: name,
+                              price: priceValue,
+                              imagePath: imagePath,
+                              selectedVariant: selectedVariant,
+                              stock: stock,
+                            );
+                          }
+                        : null,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryColor,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: Colors.grey,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: _isBuyingNow
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            canBuy ? 'Beli Sekarang' : 'Stok Habis',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
