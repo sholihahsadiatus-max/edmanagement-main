@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'laporan_penjualan_screen.dart';
 import 'pengaturan_akun_screen.dart';
 import 'stok_produk_screen.dart';
+import 'toko_saya_screen.dart';
 
 class DashboardPenjualScreen extends StatefulWidget {
   final VoidCallback onKelolaProduk;
@@ -34,6 +35,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // MENGAMBIL DATA PRODUK, STOK, PESANAN, DAN PENJUALAN
   // =========================================================
+
   Future<Map<String, int>> _ambilRingkasanProduk() async {
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
@@ -42,14 +44,14 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
       throw Exception('Sesi login tidak ditemukan. Silakan login kembali.');
     }
 
-    // Mengambil produk milik penjual yang sedang login.
-    final response = await supabase
+    // 1. Ambil produk milik penjual yang sedang login.
+    final responseProduk = await supabase
         .from('products')
         .select('id, stok')
         .eq('seller_id', user.id);
 
     final List<Map<String, dynamic>> produk = List<Map<String, dynamic>>.from(
-      response,
+      responseProduk,
     );
 
     int totalStok = 0;
@@ -58,43 +60,36 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
       totalStok += (item['stok'] as num?)?.toInt() ?? 0;
     }
 
+    // 2. Ambil pesanan milik penjual yang sedang login.
+    final responsePesanan = await supabase
+        .from('orders')
+        .select('status, total_amount')
+        .eq('seller_id', user.id);
+
+    final List<Map<String, dynamic>> daftarPesanan =
+        List<Map<String, dynamic>>.from(responsePesanan);
+
     int pesananBaru = 0;
     int totalPenjualan = 0;
 
-    // Mengambil ringkasan dari tabel rincian pesanan.
-    try {
-      final responsePesanan = await supabase
-          .from('order_items')
-          .select('id, order_id, status, subtotal')
-          .eq('seller_id', user.id);
+    // 3. Hitung pesanan baru dan penjualan selesai.
+    for (final pesanan in daftarPesanan) {
+      final status = (pesanan['status'] ?? '').toString().toLowerCase();
 
-      final List<Map<String, dynamic>> daftarPesanan =
-          List<Map<String, dynamic>>.from(responsePesanan);
-
-      final Set<String> idPesananBaru = {};
-
-      for (final item in daftarPesanan) {
-        final status = (item['status'] ?? '').toString().toLowerCase().trim();
-
-        final orderId = (item['order_id'] ?? '').toString();
-
-        // Menghitung pesanan baru yang masih menunggu.
-        if ((status == 'pending' || status == 'menunggu') &&
-            orderId.isNotEmpty) {
-          idPesananBaru.add(orderId);
-        }
-
-        // Menjumlahkan subtotal, kecuali item yang dibatalkan.
-        if (status != 'cancelled' &&
-            status != 'canceled' &&
-            status != 'dibatalkan') {
-          totalPenjualan += (item['subtotal'] as num?)?.toInt() ?? 0;
-        }
+      if (status == 'pending') {
+        pesananBaru++;
       }
 
-      pesananBaru = idPesananBaru.length;
-    } catch (error) {
-      debugPrint('Gagal mengambil ringkasan pesanan: $error');
+      // Pertahankan kriteria penjualan selesai.
+      if (status == 'completed') {
+        final nilai = pesanan['total_amount'];
+
+        if (nilai is num) {
+          totalPenjualan += nilai.toInt();
+        } else {
+          totalPenjualan += num.tryParse(nilai?.toString() ?? '')?.toInt() ?? 0;
+        }
+      }
     }
 
     return {
@@ -108,6 +103,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // MEMUAT ULANG DATA DASHBOARD
   // =========================================================
+
   Future<void> _muatUlang() async {
     setState(() {
       _ringkasanFuture = _ambilRingkasanProduk();
@@ -116,13 +112,14 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
     try {
       await _ringkasanFuture;
     } catch (_) {
-      // Error ditampilkan oleh FutureBuilder.
+      // Error ditampilkan melalui FutureBuilder.
     }
   }
 
   // =========================================================
-  // NAVIGASI KE HALAMAN PERSEDIAAN STOK
+  // NAVIGASI KE HALAMAN STOK
   // =========================================================
+
   void _bukaHalamanStok() {
     Navigator.push(
       context,
@@ -133,6 +130,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // NAVIGASI KE LAPORAN PENJUALAN
   // =========================================================
+
   void _bukaLaporanPenjualan() {
     Navigator.push(
       context,
@@ -143,6 +141,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // NAVIGASI KE PENGATURAN AKUN
   // =========================================================
+
   void _bukaPengaturanAkun() {
     Navigator.push(
       context,
@@ -151,8 +150,27 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   }
 
   // =========================================================
+  // NAVIGASI KE TOKO SAYA
+  // =========================================================
+
+  Future<void> _bukaTokoSaya() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const TokoSayaScreen()),
+    );
+
+    if (!mounted) return;
+
+    // Muat ulang ringkasan ketika kembali dari Toko Saya.
+    setState(() {
+      _ringkasanFuture = _ambilRingkasanProduk();
+    });
+  }
+
+  // =========================================================
   // FORMAT RUPIAH
   // =========================================================
+
   String _formatRupiah(int nilai) {
     final angka = nilai.toString();
 
@@ -167,6 +185,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // TAMPILAN DASHBOARD
   // =========================================================
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -349,20 +368,12 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
               aksi: _bukaLaporanPenjualan,
             ),
 
-            // MENU PROFIL TOKO.
+            // MENU PROFIL TOKO: TERHUBUNG KE TOKO SAYA.
             _kartuMenu(
               ikon: Icons.storefront_outlined,
               judul: 'Profil Toko',
-              deskripsi: 'Buka menu Toko Saya pada navigasi bawah.',
-              aksi: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Silakan pilih menu Toko Saya pada navigasi bawah.',
-                    ),
-                  ),
-                );
-              },
+              deskripsi: 'Kelola nama dan informasi toko.',
+              aksi: _bukaTokoSaya,
             ),
 
             // MENU PENGATURAN AKUN.
@@ -383,6 +394,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // JUDUL BAGIAN
   // =========================================================
+
   Widget _judulBagian(String judul) {
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 10),
@@ -401,8 +413,9 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   }
 
   // =========================================================
-  // KARTU RINGKASAN YANG BISA DITEKAN
+  // KARTU RINGKASAN
   // =========================================================
+
   Widget _kartuRingkasan({
     required IconData ikon,
     required String judul,
@@ -450,6 +463,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
   // =========================================================
   // KARTU MENU
   // =========================================================
+
   Widget _kartuMenu({
     required IconData ikon,
     required String judul,

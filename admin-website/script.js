@@ -14,8 +14,6 @@ const supabaseClient = window.supabase.createClient(
   SUPABASE_PUBLISHABLE_KEY
 );
 
-console.log("Client Supabase berhasil dibuat");
-
 /* ==================================================
    ELEMENT HTML
 ================================================== */
@@ -34,9 +32,15 @@ const loginMessage = document.getElementById("loginMessage");
 const loginButton = document.getElementById("loginBtn");
 
 let currentPage = "dashboard";
+
 let profiles = [];
 let sellers = [];
 let buyers = [];
+let products = [];
+let orders = [];
+
+let currentAdmin = null;
+let isLoading = false;
 
 /* ==================================================
    INFORMASI HALAMAN
@@ -69,59 +73,9 @@ const pageInfo = {
   ],
   reports: [
     "Laporan Penjualan",
-    "Ringkasan transaksi berdasarkan data yang tersedia."
+    "Ringkasan transaksi berdasarkan data Supabase."
   ]
 };
-
-/* ==================================================
-   DATA CONTOH
-   PRODUK DAN PESANAN BELUM TERHUBUNG KE DATABASE
-================================================== */
-
-const products = [
-  {
-    name: "Tas Rajut",
-    seller: "Ayu Craft",
-    price: 17000,
-    status: "Aktif"
-  },
-  {
-    name: "Keripik Pisang",
-    seller: "Keripik Rahma",
-    price: 10000,
-    status: "Aktif"
-  },
-  {
-    name: "Kopi Cendana",
-    seller: "Kopi Budi",
-    price: 25000,
-    status: "Aktif"
-  }
-];
-
-const orders = [
-  {
-    id: "ORD-001",
-    buyer: "Rina Amelia",
-    product: "Tas Rajut",
-    total: 17000,
-    status: "Diproses"
-  },
-  {
-    id: "ORD-002",
-    buyer: "Doni Pratama",
-    product: "Kopi Cendana",
-    total: 50000,
-    status: "Selesai"
-  },
-  {
-    id: "ORD-003",
-    buyer: "Nadia Putri",
-    product: "Keripik Pisang",
-    total: 20000,
-    status: "Menunggu"
-  }
-];
 
 /* ==================================================
    UTILITAS
@@ -142,13 +96,12 @@ function rupiah(value) {
     style: "currency",
     currency: "IDR",
     maximumFractionDigits: 0
-  }).format(value || 0);
+  }).format(Number(value) || 0);
 }
 
 function initials(name) {
-  const value = String(name || "Pengguna").trim();
-
-  return value
+  return String(name || "Pengguna")
+    .trim()
     .split(/\s+/)
     .slice(0, 2)
     .map(part => part[0] || "")
@@ -192,10 +145,14 @@ function statusBadge(status) {
   let label = status || "Tidak diketahui";
   let className = "status-pending";
 
-  if (["approved", "disetujui", "aktif", "selesai"].includes(normalized)) {
+  if (
+    ["approved", "disetujui", "aktif", "completed",
+      "selesai", "confirmed", "processing"].includes(normalized)
+  ) {
     className = "status-approved";
   } else if (
-    ["rejected", "ditolak", "nonaktif", "dibatalkan"].includes(normalized)
+    ["rejected", "ditolak", "nonaktif", "cancelled",
+      "dibatalkan"].includes(normalized)
   ) {
     className = "status-rejected";
   }
@@ -219,17 +176,25 @@ function personCell(name, email) {
     </div>`;
 }
 
+function showLoading(message = "Memuat data...") {
+  pageContent.innerHTML = `
+    <section class="panel">
+      <div class="empty-state">${escapeHTML(message)}</div>
+    </section>`;
+}
+
 /* ==================================================
    STATUS PENJUAL
 ================================================== */
 
 function getSellerStatus(profile) {
-  const status = String(profile.seller_status || "").toLowerCase();
+  const status = String(
+    profile.seller_status || ""
+  ).toLowerCase();
 
   if (status === "approved") return "Disetujui";
   if (status === "rejected") return "Ditolak";
 
-  // Penjual yang belum memiliki status dianggap menunggu.
   return "Menunggu";
 }
 
@@ -238,14 +203,15 @@ function mapSeller(profile) {
     id: profile.id,
     name: profile.nama || "Tanpa nama",
     email: profile.email || "",
-    business: "-",
     date: formatDate(profile.created_at),
     status: getSellerStatus(profile)
   };
 }
 
 function getPendingCount() {
-  return sellers.filter(seller => seller.status === "Menunggu").length;
+  return sellers.filter(
+    seller => seller.status === "Menunggu"
+  ).length;
 }
 
 function updateApprovalBadge() {
@@ -254,7 +220,8 @@ function updateApprovalBadge() {
   const count = getPendingCount();
 
   approvalBadge.textContent = count;
-  approvalBadge.style.display = count ? "inline-block" : "none";
+  approvalBadge.style.display =
+    count > 0 ? "inline-block" : "none";
 }
 
 /* ==================================================
@@ -262,8 +229,8 @@ function updateApprovalBadge() {
 ================================================== */
 
 function showLogin(message = "") {
-  if (loginPage) loginPage.hidden = false;
-  if (adminApp) adminApp.hidden = true;
+  loginPage.hidden = false;
+  adminApp.hidden = true;
 
   if (loginMessage) {
     loginMessage.textContent = message;
@@ -271,8 +238,8 @@ function showLogin(message = "") {
 }
 
 function showAdmin() {
-  if (loginPage) loginPage.hidden = true;
-  if (adminApp) adminApp.hidden = false;
+  loginPage.hidden = true;
+  adminApp.hidden = false;
 
   if (loginMessage) {
     loginMessage.textContent = "";
@@ -280,23 +247,22 @@ function showAdmin() {
 }
 
 async function verifyAdmin() {
-  const { data: sessionData, error: sessionError } =
+  const { data, error } =
     await supabaseClient.auth.getSession();
 
-  if (sessionError) {
-    console.error("Gagal memeriksa sesi:", sessionError.message);
-    showLogin("Gagal memeriksa sesi login. Silakan coba lagi.");
+  if (error) {
+    console.error(error);
+    showLogin("Gagal memeriksa sesi login.");
     return false;
   }
 
-  const user = sessionData.session?.user;
+  const user = data.session?.user;
 
   if (!user) {
     showLogin();
     return false;
   }
 
-  // Periksa role pengguna yang sedang login.
   const { data: profile, error: profileError } =
     await supabaseClient
       .from("profiles")
@@ -305,90 +271,83 @@ async function verifyAdmin() {
       .maybeSingle();
 
   if (profileError) {
-    console.error("Gagal memeriksa role admin:", profileError);
-
+    console.error(profileError);
     showLogin(
-      "Profil tidak dapat dibaca. Periksa kebijakan RLS tabel profiles."
+      "Profil tidak dapat dibaca. Periksa RLS profiles."
     );
-
     return false;
   }
 
   if (!profile || profile.role !== "admin") {
     await supabaseClient.auth.signOut();
-
     showLogin("Akun ini tidak memiliki akses admin.");
     return false;
   }
 
+  currentAdmin = profile;
+
+  document.getElementById("adminName").textContent =
+    profile.nama || "Administrator";
+
+  document.getElementById("adminEmailLabel").textContent =
+    profile.email || user.email || "";
+
   showAdmin();
 
-  const adminName = document.getElementById("adminName");
-  const adminEmailLabel = document.getElementById("adminEmailLabel");
-
-  if (adminName) {
-    adminName.textContent = profile.nama || "Administrator";
-  }
-
-  if (adminEmailLabel) {
-    adminEmailLabel.textContent = profile.email || user.email || "";
-  }
-
-  // Baru baca semua profil setelah role admin terverifikasi.
-  const loaded = await loadProfiles();
+  const loaded = await loadAllData();
 
   if (!loaded) {
-    showToast("Profil gagal dimuat. Periksa Console.");
-    return false;
+    showToast("Sebagian data gagal dimuat. Periksa Console.");
   }
 
   return true;
 }
 
-if (loginForm) {
-  loginForm.addEventListener("submit", async event => {
-    event.preventDefault();
+/* ==================================================
+   LOGIN ADMIN
+================================================== */
 
-    const email = document
-      .getElementById("adminEmail")
-      .value.trim();
+loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
 
-    const password = document
-      .getElementById("adminPassword")
-      .value;
+  const email = document
+    .getElementById("adminEmail")
+    .value.trim();
 
-    if (loginButton) loginButton.disabled = true;
+  const password = document
+    .getElementById("adminPassword")
+    .value;
 
-    if (loginMessage) loginMessage.textContent = "";
+  loginButton.disabled = true;
+  loginMessage.textContent = "";
 
-    try {
-      const { error } = await supabaseClient.auth.signInWithPassword({
+  try {
+    const { error } =
+      await supabaseClient.auth.signInWithPassword({
         email,
         password
       });
 
-      if (error) throw error;
+    if (error) throw error;
 
-      const allowed = await verifyAdmin();
+    const allowed = await verifyAdmin();
 
-      if (allowed) {
-        renderPage("dashboard");
-        showToast("Login admin berhasil.");
-      }
-    } catch (error) {
-      console.error("Login gagal:", error);
-
-      showLogin(
-        error.message || "Login gagal. Periksa email dan password."
-      );
-    } finally {
-      if (loginButton) loginButton.disabled = false;
+    if (allowed) {
+      renderPage("dashboard");
+      showToast("Login admin berhasil.");
     }
-  });
-}
+  } catch (error) {
+    console.error(error);
+    showLogin(
+      error.message || "Email atau password tidak sesuai."
+    );
+  } finally {
+    loginButton.disabled = false;
+  }
+});
 
 /* ==================================================
-   MEMBACA PROFILES DARI SUPABASE
+   MEMBACA DATA PROFILES
 ================================================== */
 
 async function loadProfiles() {
@@ -398,8 +357,7 @@ async function loadProfiles() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Gagal membaca tabel profiles:", error);
-    showToast("Gagal membaca data profil dari Supabase.");
+    console.error("Gagal membaca profiles:", error);
     return false;
   }
 
@@ -418,15 +376,124 @@ async function loadProfiles() {
     .filter(profile => profile.role === "seller")
     .map(mapSeller);
 
-  console.log("Berhasil membaca tabel profiles!");
-  console.log("Jumlah seluruh profil:", profiles.length);
-  console.log("Jumlah pembeli:", buyers.length);
-  console.log("Jumlah penjual:", sellers.length);
-  console.log("Penjual menunggu:", getPendingCount());
-
   updateApprovalBadge();
 
   return true;
+}
+
+/* ==================================================
+   MEMBACA DATA PRODUCTS
+================================================== */
+
+async function loadProducts() {
+  const { data, error } = await supabaseClient
+    .from("products")
+    .select(`
+      id,
+      seller_id,
+      nama_produk,
+      kategori,
+      harga,
+      stok,
+      foto_url,
+      created_at
+    `)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Gagal membaca products:", error);
+    return false;
+  }
+
+  products = (data || []).map(product => {
+    const seller = sellers.find(
+      item => item.id === product.seller_id
+    );
+
+    return {
+      ...product,
+      seller_name: seller?.name || "Penjual tidak ditemukan"
+    };
+  });
+
+  return true;
+}
+
+/* ==================================================
+   MEMBACA DATA ORDERS
+================================================== */
+
+async function loadOrders() {
+  const { data, error } = await supabaseClient
+    .from("orders")
+    .select(`
+      id,
+      buyer_id,
+      buyer_name,
+      delivery_address,
+      total_amount,
+      status,
+      items,
+      created_at
+    `)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Gagal membaca orders:", error);
+    return false;
+  }
+
+  orders = (data || []).map(order => {
+    const items = Array.isArray(order.items)
+      ? order.items
+      : [];
+
+    const productNames = items
+      .map(item => item.name || "Produk")
+      .join(", ");
+
+    return {
+      ...order,
+      product_names: productNames || "-",
+      buyer_display:
+        order.buyer_name ||
+        buyers.find(b => b.id === order.buyer_id)?.name ||
+        "Pembeli"
+    };
+  });
+
+  return true;
+}
+
+/* ==================================================
+   MEMUAT SEMUA DATA
+================================================== */
+
+async function loadAllData() {
+  if (isLoading) return false;
+
+  isLoading = true;
+
+  try {
+    const profileLoaded = await loadProfiles();
+
+    if (!profileLoaded) return false;
+
+    // Products membutuhkan daftar penjual.
+    const productLoaded = await loadProducts();
+
+    // Orders membutuhkan daftar pembeli.
+    const orderLoaded = await loadOrders();
+
+    console.log("Jumlah pembeli:", buyers.length);
+    console.log("Jumlah penjual:", sellers.length);
+    console.log("Jumlah produk:", products.length);
+    console.log("Jumlah pesanan:", orders.length);
+
+    return productLoaded && orderLoaded;
+  } finally {
+    isLoading = false;
+  }
 }
 
 /* ==================================================
@@ -437,11 +504,13 @@ function statCard(title, number, icon, note) {
   return `
     <article class="stat-card">
       <div class="stat-top">
-        <span class="stat-title">${title}</span>
+        <span class="stat-title">${escapeHTML(title)}</span>
         <span class="stat-icon">${icon}</span>
       </div>
+
       <div class="stat-number">${number}</div>
-      <div class="stat-note">${note}</div>
+
+      <div class="stat-note">${escapeHTML(note)}</div>
     </article>`;
 }
 
@@ -450,42 +519,50 @@ function statCard(title, number, icon, note) {
 ================================================== */
 
 function renderDashboard() {
+  const approvedSellers = sellers.filter(
+    seller => seller.status === "Disetujui"
+  ).length;
+
+  const pendingSellers = getPendingCount();
+
   pageContent.innerHTML = `
     <div class="stats-grid">
+
       ${statCard(
         "Total Pembeli",
         buyers.length,
         "♙",
-        "Akun pembeli dari Supabase"
+        "Data dari Supabase"
       )}
 
       ${statCard(
-        "Total Penjual Disetujui",
-        sellers.filter(s => s.status === "Disetujui").length,
+        "Penjual Disetujui",
+        approvedSellers,
         "♧",
-        "Penjual yang telah disetujui"
+        "Penjual aktif"
       )}
 
       ${statCard(
         "Total Produk",
         products.length,
         "▣",
-        "Data produk masih contoh"
+        "Produk terdaftar"
       )}
 
       ${statCard(
         "Total Pesanan",
         orders.length,
         "▤",
-        "Data pesanan masih contoh"
+        "Pesanan marketplace"
       )}
+
     </div>
 
     <section class="panel">
       <div class="panel-header">
         <div>
           <h2>Pendaftaran Penjual Terbaru</h2>
-          <p>Data profil penjual dari Supabase.</p>
+          <p>Data penjual dari Supabase.</p>
         </div>
 
         <button class="btn btn-primary" data-page="approvals">
@@ -498,7 +575,6 @@ function renderDashboard() {
           <thead>
             <tr>
               <th>CALON PENJUAL</th>
-              <th>NAMA USAHA</th>
               <th>TANGGAL DAFTAR</th>
               <th>STATUS</th>
               <th>TINDAKAN</th>
@@ -513,11 +589,11 @@ function renderDashboard() {
                 .map(s => `
                   <tr>
                     <td>${personCell(s.name, s.email)}</td>
-                    <td>${escapeHTML(s.business)}</td>
                     <td>${escapeHTML(s.date)}</td>
                     <td>${statusBadge(s.status)}</td>
                     <td>
-                      <button class="btn btn-light" data-page="approvals">
+                      <button class="btn btn-light"
+                        data-page="approvals">
                         Periksa
                       </button>
                     </td>
@@ -525,7 +601,7 @@ function renderDashboard() {
                 `).join("")
               ||
               `<tr>
-                <td colspan="5" class="empty-state">
+                <td colspan="4" class="empty-state">
                   Tidak ada pendaftaran yang menunggu.
                 </td>
               </tr>`
@@ -535,8 +611,8 @@ function renderDashboard() {
       </div>
 
       <div class="panel-footer">
-        <span>${getPendingCount()} pendaftaran menunggu persetujuan</span>
-        <span>Data pembeli dan penjual dari Supabase</span>
+        <span>${pendingSellers} menunggu persetujuan</span>
+        <span>Data Supabase</span>
       </div>
     </section>
 
@@ -551,7 +627,7 @@ function renderDashboard() {
 
       <div class="quick-card">
         <h3>Data Marketplace</h3>
-        <p>Lihat profil pembeli dan penjual yang terdaftar.</p>
+        <p>Lihat data pembeli dan penjual.</p>
         <button class="btn btn-light" data-page="buyers">
           Lihat Pembeli
         </button>
@@ -569,15 +645,13 @@ function renderApprovals() {
       <div class="panel-header">
         <div>
           <h2>Daftar Pendaftaran Penjual</h2>
-          <p>Persetujuan akan diperbarui ke database Supabase.</p>
+          <p>Persetujuan diperbarui ke Supabase.</p>
         </div>
 
         <div class="panel-actions">
-          <input
-            id="searchInput"
+          <input id="searchInput"
             class="search-input"
-            placeholder="Cari nama atau email..."
-          >
+            placeholder="Cari nama atau email...">
 
           <select id="statusFilter" class="filter-select">
             <option value="Semua">Semua Status</option>
@@ -593,7 +667,6 @@ function renderApprovals() {
           <thead>
             <tr>
               <th>CALON PENJUAL</th>
-              <th>NAMA USAHA</th>
               <th>TANGGAL DAFTAR</th>
               <th>STATUS</th>
               <th>TINDAKAN</th>
@@ -619,7 +692,7 @@ function renderApprovals() {
 
     const filtered = sellers.filter(seller => {
       const text =
-        `${seller.name} ${seller.email} ${seller.business}`.toLowerCase();
+        `${seller.name} ${seller.email}`.toLowerCase();
 
       return text.includes(query) &&
         (filter === "Semua" || seller.status === filter);
@@ -629,26 +702,24 @@ function renderApprovals() {
       filtered.map(seller => `
         <tr>
           <td>${personCell(seller.name, seller.email)}</td>
-          <td>${escapeHTML(seller.business)}</td>
           <td>${escapeHTML(seller.date)}</td>
           <td>${statusBadge(seller.status)}</td>
-
           <td>
             ${
               seller.status === "Menunggu"
                 ? `
                   <div class="actions">
-                    <button
-                      class="btn btn-success"
+                    <button class="btn btn-success"
                       data-action="approve"
-                      data-id="${escapeHTML(seller.id)}"
-                    >Setujui</button>
+                      data-id="${escapeHTML(seller.id)}">
+                      Setujui
+                    </button>
 
-                    <button
-                      class="btn btn-danger"
+                    <button class="btn btn-danger"
                       data-action="reject"
-                      data-id="${escapeHTML(seller.id)}"
-                    >Tolak</button>
+                      data-id="${escapeHTML(seller.id)}">
+                      Tolak
+                    </button>
                   </div>
                 `
                 : `<span class="stat-note">Tidak ada tindakan</span>`
@@ -657,7 +728,7 @@ function renderApprovals() {
         </tr>
       `).join("") ||
       `<tr>
-        <td colspan="5" class="empty-state">
+        <td colspan="4" class="empty-state">
           Data tidak ditemukan.
         </td>
       </tr>`;
@@ -676,7 +747,7 @@ function renderApprovals() {
    TABEL UMUM
 ================================================== */
 
-function renderSimpleTable(headers, rows, description = "Data tersedia.") {
+function renderSimpleTable(headers, rows, description) {
   return `
     <section class="panel">
       <div class="panel-header">
@@ -685,24 +756,26 @@ function renderSimpleTable(headers, rows, description = "Data tersedia.") {
           <p>${escapeHTML(description)}</p>
         </div>
 
-        <input
-          id="genericSearch"
+        <input id="genericSearch"
           class="search-input"
-          placeholder="Cari data..."
-        >
+          placeholder="Cari data...">
       </div>
 
       <div class="table-wrap">
         <table>
           <thead>
-            <tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr>
+            <tr>
+              ${headers.map(h => `<th>${escapeHTML(h)}</th>`).join("")}
+            </tr>
           </thead>
 
           <tbody id="genericTableBody">
             ${
               rows.length
                 ? rows.map(row =>
-                    `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`
+                    `<tr>${row.map(cell =>
+                      `<td>${cell}</td>`
+                    ).join("")}</tr>`
                   ).join("")
                 : `<tr>
                     <td colspan="${headers.length}" class="empty-state">
@@ -717,7 +790,7 @@ function renderSimpleTable(headers, rows, description = "Data tersedia.") {
 }
 
 /* ==================================================
-   NAVIGASI HALAMAN
+   RENDER HALAMAN
 ================================================== */
 
 function renderPage(page) {
@@ -732,7 +805,10 @@ function renderPage(page) {
   pageDescription.textContent = description;
 
   document.querySelectorAll(".nav-item").forEach(button => {
-    button.classList.toggle("active", button.dataset.page === page);
+    button.classList.toggle(
+      "active",
+      button.dataset.page === page
+    );
   });
 
   if (page === "dashboard") {
@@ -753,54 +829,74 @@ function renderPage(page) {
 
   } else if (page === "sellers") {
     pageContent.innerHTML = renderSimpleTable(
-      ["PENJUAL", "NAMA USAHA", "STATUS"],
+      ["PENJUAL", "STATUS", "TANGGAL DAFTAR"],
       sellers.map(s => [
         personCell(s.name, s.email),
-        escapeHTML(s.business),
-        statusBadge(s.status)
+        statusBadge(s.status),
+        escapeHTML(s.date)
       ]),
       "Data penjual dari Supabase."
     );
 
   } else if (page === "products") {
     pageContent.innerHTML = renderSimpleTable(
-      ["NAMA PRODUK", "PENJUAL", "HARGA", "STATUS"],
+      ["NAMA PRODUK", "PENJUAL", "KATEGORI", "HARGA", "STOK"],
       products.map(p => [
-        escapeHTML(p.name),
-        escapeHTML(p.seller),
-        rupiah(p.price),
-        statusBadge(p.status)
+        escapeHTML(p.nama_produk),
+        escapeHTML(p.seller_name),
+        escapeHTML(p.kategori),
+        rupiah(p.harga),
+        escapeHTML(p.stok)
       ]),
-      "Data produk masih contoh, belum terhubung ke Supabase."
+      "Data produk dari Supabase."
     );
 
   } else if (page === "orders") {
     pageContent.innerHTML = renderSimpleTable(
-      ["ID PESANAN", "PEMBELI", "PRODUK", "TOTAL", "STATUS"],
+      ["ID PESANAN", "PEMBELI", "PRODUK", "TOTAL", "STATUS", "TANGGAL"],
       orders.map(o => [
         escapeHTML(o.id),
-        escapeHTML(o.buyer),
-        escapeHTML(o.product),
-        rupiah(o.total),
-        statusBadge(o.status)
+        escapeHTML(o.buyer_display),
+        escapeHTML(o.product_names),
+        rupiah(o.total_amount),
+        statusBadge(o.status),
+        escapeHTML(formatDate(o.created_at))
       ]),
-      "Data pesanan masih contoh, belum terhubung ke Supabase."
+      "Data pesanan dari Supabase."
     );
 
   } else if (page === "reports") {
-    const total = orders.reduce((sum, order) => sum + order.total, 0);
+    const completedOrders = orders.filter(
+      order => String(order.status).toLowerCase() === "completed"
+    );
+
+    const totalRevenue = completedOrders.reduce(
+      (sum, order) => sum + Number(order.total_amount || 0),
+      0
+    );
 
     pageContent.innerHTML = `
       <div class="stats-grid">
-        ${statCard("Total Pesanan", orders.length, "▤", "Data contoh")}
-        ${statCard("Nilai Pesanan", rupiah(total), "Rp", "Data contoh")}
+        ${statCard(
+          "Pesanan Selesai",
+          completedOrders.length,
+          "▤",
+          "Status completed"
+        )}
+
+        ${statCard(
+          "Total Penjualan",
+          rupiah(totalRevenue),
+          "Rp",
+          "Dari pesanan selesai"
+        )}
       </div>
 
       <section class="panel">
         <div class="panel-header">
           <div>
-            <h2>Ringkasan Pesanan</h2>
-            <p>Laporan ini belum berasal dari transaksi nyata.</p>
+            <h2>Ringkasan Penjualan</h2>
+            <p>Data pesanan selesai dari Supabase.</p>
           </div>
         </div>
 
@@ -808,22 +904,30 @@ function renderPage(page) {
           <table>
             <thead>
               <tr>
-                <th>ID</th>
+                <th>ID PESANAN</th>
                 <th>PEMBELI</th>
                 <th>TOTAL</th>
-                <th>STATUS</th>
+                <th>TANGGAL</th>
               </tr>
             </thead>
 
             <tbody>
-              ${orders.map(o => `
-                <tr>
-                  <td>${escapeHTML(o.id)}</td>
-                  <td>${escapeHTML(o.buyer)}</td>
-                  <td>${rupiah(o.total)}</td>
-                  <td>${statusBadge(o.status)}</td>
-                </tr>
-              `).join("")}
+              ${
+                completedOrders.map(o => `
+                  <tr>
+                    <td>${escapeHTML(o.id)}</td>
+                    <td>${escapeHTML(o.buyer_display)}</td>
+                    <td>${rupiah(o.total_amount)}</td>
+                    <td>${escapeHTML(formatDate(o.created_at))}</td>
+                  </tr>
+                `).join("")
+                ||
+                `<tr>
+                  <td colspan="4" class="empty-state">
+                    Belum ada pesanan selesai.
+                  </td>
+                </tr>`
+              }
             </tbody>
           </table>
         </div>
@@ -844,12 +948,11 @@ function renderPage(page) {
   }
 
   updateApprovalBadge();
-
   document.getElementById("sidebar")?.classList.remove("open");
 }
 
 /* ==================================================
-   AKSI PERSETUJUAN / PENOLAKAN
+   UPDATE STATUS PENJUAL
 ================================================== */
 
 async function updateSellerStatus(sellerId, action) {
@@ -875,26 +978,24 @@ async function updateSellerStatus(sellerId, action) {
     .select("id, seller_status");
 
   if (error) {
-    console.error("Gagal memperbarui status penjual:", error);
-
-    showToast(
-      "Gagal memperbarui status. Periksa kebijakan UPDATE RLS."
-    );
-
+    console.error(error);
+    showToast("Gagal memperbarui status. Periksa RLS.");
     return;
   }
 
   if (!data || data.length === 0) {
     showToast(
-      "Tidak ada data yang diperbarui. Periksa RLS dan status penjual."
+      "Tidak ada data diperbarui. Periksa kebijakan UPDATE RLS."
     );
-
     return;
   }
 
-  const loaded = await loadProfiles();
+  const loaded = await loadAllData();
 
-  if (!loaded) return;
+  if (!loaded) {
+    showToast("Status berubah, tetapi data gagal dimuat ulang.");
+    return;
+  }
 
   renderPage(currentPage);
 
@@ -906,15 +1007,14 @@ async function updateSellerStatus(sellerId, action) {
 }
 
 /* ==================================================
-   EVENT NAVIGASI DAN AKSI
+   NAVIGASI DAN AKSI
 ================================================== */
 
 document.addEventListener("click", async event => {
   const pageButton = event.target.closest("[data-page]");
 
   if (pageButton) {
-    // Jangan izinkan navigasi admin saat belum login.
-    if (!adminApp || adminApp.hidden) return;
+    if (adminApp.hidden) return;
 
     renderPage(pageButton.dataset.page);
     return;
@@ -923,14 +1023,12 @@ document.addEventListener("click", async event => {
   const actionButton = event.target.closest("[data-action]");
 
   if (actionButton) {
-    if (!adminApp || adminApp.hidden) return;
+    if (adminApp.hidden) return;
 
-    const action = actionButton.dataset.action;
-    const sellerId = actionButton.dataset.id;
-
-    if (action !== "approve" && action !== "reject") return;
-
-    await updateSellerStatus(sellerId, action);
+    await updateSellerStatus(
+      actionButton.dataset.id,
+      actionButton.dataset.action
+    );
   }
 });
 
@@ -946,26 +1044,34 @@ document.getElementById("mobileMenu")?.addEventListener("click", () => {
    LOGOUT
 ================================================== */
 
-document.getElementById("logoutBtn")?.addEventListener("click", async () => {
-  const confirmed = window.confirm("Yakin ingin keluar dari panel admin?");
+document.getElementById("logoutBtn")?.addEventListener(
+  "click",
+  async () => {
+    const confirmed = window.confirm(
+      "Yakin ingin keluar dari panel admin?"
+    );
 
-  if (!confirmed) return;
+    if (!confirmed) return;
 
-  const { error } = await supabaseClient.auth.signOut();
+    const { error } = await supabaseClient.auth.signOut();
 
-  if (error) {
-    console.error("Logout gagal:", error);
-    showToast("Logout gagal. Silakan coba lagi.");
-    return;
+    if (error) {
+      console.error(error);
+      showToast("Logout gagal.");
+      return;
+    }
+
+    profiles = [];
+    buyers = [];
+    sellers = [];
+    products = [];
+    orders = [];
+    currentAdmin = null;
+
+    showLogin();
+    showToast("Berhasil logout.");
   }
-
-  profiles = [];
-  sellers = [];
-  buyers = [];
-
-  showLogin();
-  showToast("Berhasil logout.");
-});
+);
 
 /* ==================================================
    TANGGAL DAN INISIALISASI
@@ -981,11 +1087,21 @@ if (currentDate) {
   }).format(new Date());
 }
 
-// Jangan membuka dashboard sebelum memeriksa sesi dan role admin.
 showLogin();
 
 verifyAdmin().then(allowed => {
   if (allowed) {
     renderPage("dashboard");
+  }
+});
+
+/* ==================================================
+   PERUBAHAN STATUS AUTENTIKASI
+================================================== */
+
+supabaseClient.auth.onAuthStateChange((event, session) => {
+  if (event === "SIGNED_OUT" || !session) {
+    currentAdmin = null;
+    showLogin();
   }
 });

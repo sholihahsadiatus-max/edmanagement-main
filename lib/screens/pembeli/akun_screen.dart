@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'edit_akun_screen.dart';
 import 'pesanan_saya_screen.dart';
@@ -29,15 +32,18 @@ class _AkunScreenState extends State<AkunScreen> {
   static const Color backgroundColor = Color(0xFFF5F7F6);
 
   final SupabaseClient _supabase = Supabase.instance.client;
+  final ImagePicker _picker = ImagePicker();
 
   String _nama = 'Pengguna';
   String _email = '';
   String _alamat = '';
+  String? _fotoProfil;
 
   int _jumlahPesanan = 0;
   int _jumlahKeranjang = 0;
 
   bool _isLoading = true;
+  bool _isUploadingFoto = false;
 
   @override
   void initState() {
@@ -73,7 +79,7 @@ class _AkunScreenState extends State<AkunScreen> {
     try {
       final profile = await _supabase
           .from('profiles')
-          .select('nama, email, alamat')
+          .select('nama, email, alamat, foto_profil')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -84,6 +90,8 @@ class _AkunScreenState extends State<AkunScreen> {
           _email = (profile['email'] ?? user.email ?? '').toString();
 
           _alamat = (profile['alamat'] ?? '').toString();
+
+          _fotoProfil = profile['foto_profil']?.toString();
         });
       } else if (mounted) {
         setState(() {
@@ -145,6 +153,142 @@ class _AkunScreenState extends State<AkunScreen> {
         _isLoading = false;
       });
     }
+  }
+
+  // =========================================================
+  // MEMILIH DAN MENGUNGGAH FOTO PROFIL
+  // =========================================================
+  Future<void> _ubahFotoProfil() async {
+    final user = _supabase.auth.currentUser;
+
+    if (user == null) {
+      _tampilkanPesan('Silakan login terlebih dahulu.');
+      return;
+    }
+
+    if (_isUploadingFoto) return;
+
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 75,
+        maxWidth: 800,
+      );
+
+      if (image == null) return;
+
+      if (!mounted) return;
+
+      setState(() {
+        _isUploadingFoto = true;
+      });
+
+      final file = File(image.path);
+
+      final filePath =
+          '${user.id}/foto_profil_${DateTime.now().millisecondsSinceEpoch}.jpg';
+
+      // UPLOAD FOTO KE SUPABASE STORAGE
+      await _supabase.storage
+          .from('avatars')
+          .upload(
+            filePath,
+            file,
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+
+      // MENGAMBIL URL FOTO
+      final fotoUrl = _supabase.storage.from('avatars').getPublicUrl(filePath);
+
+      // MENYIMPAN URL FOTO KE TABEL PROFILES
+      await _supabase
+          .from('profiles')
+          .update({'foto_profil': fotoUrl})
+          .eq('id', user.id);
+
+      if (!mounted) return;
+
+      setState(() {
+        _fotoProfil = fotoUrl;
+      });
+
+      widget.onProfileUpdated?.call();
+
+      _tampilkanPesan('Foto profil berhasil diperbarui.');
+    } catch (e) {
+      debugPrint('Gagal mengubah foto profil: $e');
+
+      if (!mounted) return;
+
+      _tampilkanPesan(
+        'Gagal mengunggah foto profil. Periksa koneksi dan izin Storage.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploadingFoto = false;
+        });
+      }
+    }
+  }
+
+  // =========================================================
+  // MENAMPILKAN PESAN
+  // =========================================================
+  void _tampilkanPesan(String pesan) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pesan)));
+  }
+
+  // =========================================================
+  // WIDGET FOTO PROFIL
+  // =========================================================
+  Widget _buildFotoProfil() {
+    return InkWell(
+      onTap: _isUploadingFoto ? null : _ubahFotoProfil,
+      borderRadius: BorderRadius.circular(50),
+      child: Stack(
+        children: [
+          CircleAvatar(
+            radius: 32,
+            backgroundColor: primaryColor.withValues(alpha: 0.1),
+            backgroundImage: _fotoProfil != null && _fotoProfil!.isNotEmpty
+                ? NetworkImage(_fotoProfil!)
+                : null,
+            child: _fotoProfil == null || _fotoProfil!.isEmpty
+                ? const Icon(
+                    Icons.person_outline,
+                    color: primaryColor,
+                    size: 36,
+                  )
+                : null,
+          ),
+
+          Positioned(
+            bottom: 0,
+            right: 0,
+            child: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: const BoxDecoration(
+                color: primaryColor,
+                shape: BoxShape.circle,
+              ),
+              child: _isUploadingFoto
+                  ? const SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.camera_alt, size: 13, color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // =========================================================
@@ -250,9 +394,7 @@ class _AkunScreenState extends State<AkunScreen> {
 
       if (!mounted) return;
 
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Gagal keluar dari akun.')));
+      _tampilkanPesan('Gagal keluar dari akun.');
     }
   }
 
@@ -380,6 +522,9 @@ class _AkunScreenState extends State<AkunScreen> {
     );
   }
 
+  // =========================================================
+  // DIVIDER MENU
+  // =========================================================
   Widget _buildDivider() {
     return const Divider(
       height: 1,
@@ -432,20 +577,10 @@ class _AkunScreenState extends State<AkunScreen> {
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          width: 58,
-                          height: 58,
-                          decoration: BoxDecoration(
-                            color: primaryColor.withValues(alpha: 0.1),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.person_outline,
-                            color: primaryColor,
-                            size: 34,
-                          ),
-                        ),
+                        _buildFotoProfil(),
+
                         const SizedBox(width: 13),
+
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,7 +594,9 @@ class _AkunScreenState extends State<AkunScreen> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+
                               const SizedBox(height: 5),
+
                               Text(
                                 _email,
                                 maxLines: 1,
@@ -469,7 +606,9 @@ class _AkunScreenState extends State<AkunScreen> {
                                   color: Colors.black54,
                                 ),
                               ),
+
                               const SizedBox(height: 8),
+
                               InkWell(
                                 onTap: _editAkun,
                                 child: const Row(
@@ -501,7 +640,7 @@ class _AkunScreenState extends State<AkunScreen> {
 
                   const SizedBox(height: 18),
 
-                  // STATISTIK AWAL
+                  // STATISTIK
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -533,6 +672,7 @@ class _AkunScreenState extends State<AkunScreen> {
 
                   const SizedBox(height: 22),
 
+                  // MENU SAYA
                   const Padding(
                     padding: EdgeInsets.only(left: 4, bottom: 8),
                     child: Text(
@@ -544,7 +684,6 @@ class _AkunScreenState extends State<AkunScreen> {
                     ),
                   ),
 
-                  // MENU SAYA
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -558,14 +697,18 @@ class _AkunScreenState extends State<AkunScreen> {
                           subtitle: 'Lihat status dan riwayat pesanan',
                           onTap: _bukaPesanan,
                         ),
+
                         _buildDivider(),
+
                         _buildMenuItem(
                           icon: Icons.shopping_cart_outlined,
                           title: 'Keranjang',
                           subtitle: 'Lihat produk yang akan dipesan',
                           onTap: _bukaKeranjang,
                         ),
+
                         _buildDivider(),
+
                         _buildMenuItem(
                           icon: Icons.location_on_outlined,
                           title: 'Alamat Saya',
@@ -580,6 +723,7 @@ class _AkunScreenState extends State<AkunScreen> {
 
                   const SizedBox(height: 22),
 
+                  // PENGATURAN
                   const Padding(
                     padding: EdgeInsets.only(left: 4, bottom: 8),
                     child: Text(
@@ -591,7 +735,6 @@ class _AkunScreenState extends State<AkunScreen> {
                     ),
                   ),
 
-                  // PENGATURAN
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -605,7 +748,9 @@ class _AkunScreenState extends State<AkunScreen> {
                           subtitle: 'Ubah informasi profil Anda',
                           onTap: _editAkun,
                         ),
+
                         _buildDivider(),
+
                         _buildMenuItem(
                           icon: Icons.info_outline,
                           title: 'Tentang Aplikasi',

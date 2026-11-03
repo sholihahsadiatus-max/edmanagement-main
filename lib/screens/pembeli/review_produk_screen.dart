@@ -30,6 +30,7 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
   int _rating = 5;
   bool _isLoading = true;
   bool _isSubmitting = false;
+  bool _alreadyReviewed = false;
   String? _errorMessage;
 
   List<Map<String, dynamic>> _reviews = [];
@@ -72,6 +73,64 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
     }
 
     try {
+      final user = supabase.auth.currentUser;
+
+      if (user == null) {
+        throw Exception('Silakan login terlebih dahulu.');
+      }
+
+      // Pastikan pesanan milik pembeli dan sudah selesai.
+      final order = await supabase
+          .from('orders')
+          .select('id, buyer_id, status, items')
+          .eq('id', widget.orderItemId)
+          .eq('buyer_id', user.id)
+          .maybeSingle();
+
+      if (order == null ||
+          order['status']?.toString().toLowerCase() != 'completed') {
+        throw Exception('Rating hanya dapat diberikan untuk pesanan selesai.');
+      }
+
+      // Pastikan produk memang ada di dalam pesanan.
+      final rawItems = order['items'];
+      final items = rawItems is List ? rawItems : [];
+
+      final productExists = items.any((item) {
+        if (item is! Map) return false;
+
+        return item['product_id']?.toString() == widget.productId;
+      });
+
+      if (!productExists) {
+        throw Exception('Produk tidak ditemukan dalam pesanan ini.');
+      }
+
+      // Ambil seller_id dari tabel products.
+      final product = await supabase
+          .from('products')
+          .select('seller_id')
+          .eq('id', widget.productId)
+          .maybeSingle();
+
+      if (product == null) {
+        throw Exception('Produk tidak ditemukan.');
+      }
+
+      final seller = product['seller_id']?.toString() ?? '';
+
+      if (seller.isEmpty) {
+        throw Exception('Data penjual produk tidak ditemukan.');
+      }
+
+      // Periksa apakah pembeli sudah memberikan ulasan.
+      final existingReview = await supabase
+          .from('reviews')
+          .select('id')
+          .eq('order_id', widget.orderItemId)
+          .eq('product_id', widget.productId)
+          .maybeSingle();
+
       final response = await supabase
           .from('reviews')
           .select('rating, ulasan, created_at')
@@ -81,6 +140,7 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
       if (!mounted) return;
 
       setState(() {
+        _alreadyReviewed = existingReview != null;
         _reviews = List<Map<String, dynamic>>.from(
           response.map((item) => Map<String, dynamic>.from(item)),
         );
@@ -91,7 +151,7 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
 
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Gagal memuat ulasan produk.';
+        _errorMessage = error.toString();
       });
 
       debugPrint('Gagal memuat ulasan: $error');
@@ -99,17 +159,12 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
   }
 
   Future<void> _submitReview() async {
-    if (_isSubmitting) return;
+    if (_isSubmitting || _alreadyReviewed) return;
 
     final user = supabase.auth.currentUser;
 
     if (user == null) {
       _showMessage('Silakan login terlebih dahulu.');
-      return;
-    }
-
-    if (widget.productId.trim().isEmpty) {
-      _showMessage('ID produk tidak valid.');
       return;
     }
 
@@ -130,38 +185,82 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
     });
 
     try {
+      // Validasi ulang sebelum menyimpan.
+      final order = await supabase
+          .from('orders')
+          .select('id, status, items')
+          .eq('id', widget.orderItemId)
+          .eq('buyer_id', user.id)
+          .maybeSingle();
+
+      if (order == null ||
+          order['status']?.toString().toLowerCase() != 'completed') {
+        throw Exception('Pesanan belum selesai atau tidak ditemukan.');
+      }
+
+      final rawItems = order['items'];
+      final items = rawItems is List ? rawItems : [];
+
+      final productExists = items.any((item) {
+        if (item is! Map) return false;
+        return item['product_id']?.toString() == widget.productId;
+      });
+
+      if (!productExists) {
+        throw Exception('Produk tidak ditemukan dalam pesanan.');
+      }
+
+      final product = await supabase
+          .from('products')
+          .select('seller_id')
+          .eq('id', widget.productId)
+          .single();
+
+      final sellerId = product['seller_id']?.toString() ?? '';
+
+      if (sellerId.isEmpty) {
+        throw Exception('Penjual produk tidak ditemukan.');
+      }
+
       await supabase.from('reviews').insert({
+        'order_id': widget.orderItemId,
         'product_id': widget.productId,
-        'seller_id': widget.sellerId,
+        'seller_id': sellerId,
         'buyer_id': user.id,
         'rating': _rating,
-        'ulasan': ulasan.isEmpty ? null : ulasan,
+        'ulasan': ulasan,
       });
 
       if (!mounted) return;
 
-      _ulasanController.clear();
-
       setState(() {
-        _rating = 5;
+        _alreadyReviewed = true;
       });
 
       _showMessage('Rating dan ulasan berhasil dikirim.');
 
       await _loadReviews();
+
+      if (!mounted) return;
+
+      Navigator.pop(context, true);
     } on PostgrestException catch (error) {
       debugPrint('Supabase review error: ${error.message}');
 
       if (!mounted) return;
 
-      _showMessage(
-        'Gagal mengirim ulasan. Periksa struktur tabel dan izin RLS. '
-        '${error.message}',
-      );
+      if (error.code == '23505') {
+        _showMessage('Anda sudah memberikan ulasan untuk produk ini.');
+        setState(() {
+          _alreadyReviewed = true;
+        });
+      } else {
+        _showMessage('Gagal mengirim ulasan. ${error.message}');
+      }
     } catch (error) {
       if (!mounted) return;
 
-      _showMessage('Terjadi kesalahan saat mengirim ulasan.');
+      _showMessage(error.toString().replaceFirst('Exception: ', ''));
       debugPrint('Review error: $error');
     } finally {
       if (mounted) {
@@ -184,7 +283,6 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
     if (value == null) return '-';
 
     final date = DateTime.tryParse(value.toString());
-
     if (date == null) return '-';
 
     final localDate = date.toLocal();
@@ -208,6 +306,27 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
   }
 
   Widget _buildRatingForm() {
+    if (_alreadyReviewed) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.check_circle, color: Color(0xFF006B42)),
+            SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Anda sudah memberikan rating dan ulasan untuk produk ini.',
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -415,15 +534,6 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            _buildRatingForm(),
-            const SizedBox(height: 18),
-            _buildReviewSummary(),
-            const SizedBox(height: 18),
-            const Text(
-              'Ulasan Pembeli',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 12),
             if (_isLoading)
               const Padding(
                 padding: EdgeInsets.all(24),
@@ -440,6 +550,21 @@ class _ReviewProdukScreenState extends State<ReviewProdukScreen> {
                   ),
                 ],
               )
+            else
+              _buildRatingForm(),
+
+            const SizedBox(height: 18),
+            _buildReviewSummary(),
+            const SizedBox(height: 18),
+            const Text(
+              'Ulasan Pembeli',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            if (_isLoading)
+              const SizedBox.shrink()
+            else if (_errorMessage != null)
+              const Text('Ulasan belum dapat dimuat.')
             else if (_reviews.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(24),

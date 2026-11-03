@@ -19,7 +19,7 @@ class UserProvider extends ChangeNotifier {
     _nama = nama;
     _telepon = telepon;
     _email = email;
-    
+
     // Memberitahu seluruh halaman/widget untuk otomatis memperbarui tampilannya
     notifyListeners();
   }
