@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:edmanagement/screens/penjual/seller_dashboard_screen.dart';
@@ -13,16 +12,22 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final TextEditingController _emailController =
-      TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
 
-  final TextEditingController _passwordController =
-      TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
 
   bool _obscureText = true;
   bool _isLoading = false;
 
   final Color primaryColor = const Color(0xFF006B42);
+
+  // =====================================================
+  // VALIDASI EMAIL GMAIL
+  // =====================================================
+
+  bool _isValidGmail(String email) {
+    return RegExp(r'^[a-zA-Z0-9._%+-]+@gmail\.com$').hasMatch(email.trim());
+  }
 
   // =====================================================
   // LOGIN DAN PENGECEKAN ROLE
@@ -32,23 +37,39 @@ class _LoginScreenState extends State<LoginScreen> {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
 
+    // =====================================================
     // CEK EMAIL
+    // =====================================================
+
     if (email.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Email harus diisi')));
+      return;
+    }
+
+    // =====================================================
+    // CEK EMAIL HARUS GMAIL
+    // =====================================================
+
+    if (!_isValidGmail(email)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Email harus diisi'),
+          content: Text('Email harus menggunakan Gmail (@gmail.com)'),
+          backgroundColor: Colors.red,
         ),
       );
       return;
     }
 
+    // =====================================================
     // CEK PASSWORD
+    // =====================================================
+
     if (password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Password harus diisi'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Password harus diisi')));
       return;
     }
 
@@ -59,7 +80,10 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final supabase = Supabase.instance.client;
 
+      // =====================================================
       // LOGIN MELALUI SUPABASE AUTH
+      // =====================================================
+
       final response = await supabase.auth.signInWithPassword(
         email: email,
         password: password,
@@ -73,7 +97,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
+      // =====================================================
       // AMBIL ROLE DAN STATUS PENJUAL
+      // =====================================================
+
       final profile = await supabase
           .from('profiles')
           .select('role, seller_status')
@@ -82,7 +109,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
+      // =====================================================
       // JIKA PROFIL TIDAK DITEMUKAN
+      // =====================================================
+
       if (profile == null) {
         await supabase.auth.signOut();
 
@@ -99,11 +129,12 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      final role =
-          profile['role']?.toString().trim().toLowerCase();
+      final role = profile['role']?.toString().trim().toLowerCase();
 
-      final sellerStatus =
-          profile['seller_status']?.toString().trim().toLowerCase();
+      final sellerStatus = profile['seller_status']
+          ?.toString()
+          .trim()
+          .toLowerCase();
 
       // =====================================================
       // PEMBELI
@@ -113,17 +144,13 @@ class _LoginScreenState extends State<LoginScreen> {
       if (role == 'buyer' || role == 'pembeli') {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
-            builder: (context) => const HomeScreen(),
-          ),
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
         );
       }
-
       // =====================================================
       // PENJUAL
       // HARUS MENDAPAT PERSETUJUAN ADMIN
       // =====================================================
-
       else if (role == 'seller' || role == 'penjual') {
         if (sellerStatus == 'approved') {
           // PENJUAL SUDAH DISETUJUI
@@ -132,8 +159,7 @@ class _LoginScreenState extends State<LoginScreen> {
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
-              builder: (context) =>
-                  const SellerDashboardScreen(),
+              builder: (context) => const SellerDashboardScreen(),
             ),
           );
         } else {
@@ -148,19 +174,14 @@ class _LoginScreenState extends State<LoginScreen> {
           if (!mounted) return;
 
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(pesan),
-              backgroundColor: Colors.orange,
-            ),
+            SnackBar(content: Text(pesan), backgroundColor: Colors.orange),
           );
         }
       }
-
       // =====================================================
       // ADMIN
       // DASHBOARD ADMIN BELUM DIHUBUNGKAN
       // =====================================================
-
       else if (role == 'admin') {
         await supabase.auth.signOut();
 
@@ -175,11 +196,9 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         );
       }
-
       // =====================================================
       // ROLE TIDAK VALID
       // =====================================================
-
       else {
         await supabase.auth.signOut();
 
@@ -187,19 +206,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
-              'Role akun belum valid. Silakan hubungi admin.',
-            ),
+            content: Text('Role akun belum valid. Silakan hubungi admin.'),
             backgroundColor: Colors.red,
           ),
         );
       }
     }
-
     // =====================================================
     // ERROR SUPABASE AUTH
     // =====================================================
-
     on AuthException catch (e) {
       if (!mounted) return;
 
@@ -210,11 +225,9 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     }
-
     // =====================================================
     // ERROR LAIN
     // =====================================================
-
     catch (e) {
       if (!mounted) return;
 
@@ -225,11 +238,9 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     }
-
     // =====================================================
     // SELESAI LOADING
     // =====================================================
-
     finally {
       if (mounted) {
         setState(() {
@@ -251,7 +262,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   // =====================================================
-  // TAMPILAN LOGIN - DIPERTAHANKAN DARI KODE AWAL
+  // TAMPILAN LOGIN
+  // DIPERTAHANKAN DARI KODE AWAL
   // =====================================================
 
   @override
@@ -260,10 +272,7 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: Colors.white,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 24.0,
-            vertical: 36.0,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 36.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -296,10 +305,7 @@ class _LoginScreenState extends State<LoginScreen> {
               const Text(
                 'Masuk untuk melanjutkan',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey,
-                ),
+                style: TextStyle(fontSize: 14, color: Colors.grey),
               ),
 
               const SizedBox(height: 40),
@@ -329,16 +335,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                      color: Colors.grey.shade400,
-                    ),
+                    borderSide: BorderSide(color: Colors.grey.shade400),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                      color: primaryColor,
-                      width: 1.5,
-                    ),
+                    borderSide: BorderSide(color: primaryColor, width: 1.5),
                   ),
                 ),
               ),
@@ -361,9 +362,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 obscureText: _obscureText,
                 decoration: InputDecoration(
                   hintText: 'Masukkan password',
-                  hintStyle: TextStyle(
-                    color: Colors.grey.shade400,
-                  ),
+                  hintStyle: TextStyle(color: Colors.grey.shade400),
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 12,
@@ -373,16 +372,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                      color: Colors.grey.shade400,
-                    ),
+                    borderSide: BorderSide(color: Colors.grey.shade400),
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                      color: primaryColor,
-                      width: 1.5,
-                    ),
+                    borderSide: BorderSide(color: primaryColor, width: 1.5),
                   ),
                   suffixIcon: IconButton(
                     icon: Icon(
@@ -459,17 +453,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   const Text(
                     'Belum punya akun? ',
-                    style: TextStyle(
-                      color: Colors.black87,
-                    ),
+                    style: TextStyle(color: Colors.black87),
                   ),
                   GestureDetector(
                     onTap: () {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (context) =>
-                              const RegisterScreen(),
+                          builder: (context) => const RegisterScreen(),
                         ),
                       );
                     },

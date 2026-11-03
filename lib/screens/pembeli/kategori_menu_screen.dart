@@ -282,7 +282,11 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   }
 
   // ==========================================
-  // KARTU KATEGORI - DISESUAIKAN DENGAN HOME
+  // KARTU KATEGORI - TAMPILAN BARU
+  // ==========================================
+
+  // ==========================================
+  // KARTU KATEGORI - SAMA DENGAN HOME SCREEN
   // ==========================================
   Widget _buildKategori(Map<String, dynamic> item) {
     final nama = item['nama'] as String;
@@ -290,31 +294,21 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
 
     return GestureDetector(
       onTap: () {
-        // Fungsi filter tetap sama seperti sebelumnya.
         setState(() {
           _kategoriAktif = nama;
         });
       },
-      child: SizedBox(
-        width: 64,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(
-              radius: 24,
-              backgroundColor: primaryColor,
-              child: Icon(ikon, color: Colors.white, size: 22),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              nama,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Colors.black),
-            ),
-          ],
-        ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircleAvatar(
+            radius: 24,
+            backgroundColor: primaryColor,
+            child: Icon(ikon, color: Colors.white, size: 22),
+          ),
+          const SizedBox(height: 6),
+          Text(nama, style: const TextStyle(fontSize: 12, color: Colors.black)),
+        ],
       ),
     );
   }
@@ -517,7 +511,6 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: backgroundColor,
-
       appBar: AppBar(
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF26332D),
@@ -592,17 +585,19 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
 
               const SizedBox(height: 12),
 
-              // SEMUA KATEGORI SELALU TAMPIL
+              // ==========================================
+              // KATEGORI - SAMA DENGAN HOME SCREEN
+              // ==========================================
               SizedBox(
-                height: 104,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _kategori.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(width: 9),
-                  itemBuilder: (context, index) {
-                    return _buildKategori(_kategori[index]);
-                  },
+                width: double.infinity,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: _kategori
+                      .where((item) => item['nama'] != 'Semua')
+                      .map((item) {
+                        return _buildKategori(item);
+                      })
+                      .toList(),
                 ),
               ),
 

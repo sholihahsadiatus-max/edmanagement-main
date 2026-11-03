@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'pembeli/home_screen.dart';
@@ -32,6 +33,26 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   final Color primaryColor = const Color(0xFF006B42);
 
+  // =====================================================
+  // VALIDASI EMAIL GMAIL
+  // =====================================================
+
+  bool _isValidGmail(String email) {
+    return RegExp(r'^[a-zA-Z0-9._%+-]+@gmail\.com$').hasMatch(email.trim());
+  }
+
+  // =====================================================
+  // VALIDASI NOMOR HP HANYA ANGKA
+  // =====================================================
+
+  bool _isValidNomorHP(String nomor) {
+    return RegExp(r'^[0-9]+$').hasMatch(nomor);
+  }
+
+  // =====================================================
+  // REGISTER
+  // =====================================================
+
   Future<void> _register() async {
     final nama = _nameController.text.trim();
     final noHandphone = _phoneController.text.trim();
@@ -42,24 +63,47 @@ class _RegisterScreenState extends State<RegisterScreen> {
     // TAMBAHAN: AMBIL NAMA USAHA
     final namaUsaha = _businessNameController.text.trim();
 
-    // =========================
-    // VALIDASI
-    // =========================
+    // =====================================================
+    // VALIDASI NAMA
+    // =====================================================
 
     if (nama.isEmpty) {
       _showMessage('Nama harus diisi');
       return;
     }
 
+    // =====================================================
+    // VALIDASI NOMOR HP
+    // =====================================================
+
     if (noHandphone.isEmpty) {
       _showMessage('No handphone harus diisi');
       return;
     }
 
+    if (!_isValidNomorHP(noHandphone)) {
+      _showMessage('No handphone hanya boleh berisi angka');
+      return;
+    }
+
+    // =====================================================
+    // VALIDASI EMAIL
+    // =====================================================
+
     if (email.isEmpty) {
       _showMessage('Email harus diisi');
       return;
     }
+
+    // EMAIL WAJIB GMAIL
+    if (!_isValidGmail(email)) {
+      _showMessage('Email harus menggunakan Gmail (@gmail.com)');
+      return;
+    }
+
+    // =====================================================
+    // VALIDASI PASSWORD
+    // =====================================================
 
     if (password.isEmpty) {
       _showMessage('Password harus diisi');
@@ -71,12 +115,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
+    // =====================================================
+    // VALIDASI ALAMAT
+    // =====================================================
+
     if (alamat.isEmpty) {
       _showMessage('Alamat harus diisi');
       return;
     }
 
-    // TAMBAHAN: NAMA USAHA WAJIB UNTUK PENJUAL
+    // =====================================================
+    // NAMA USAHA WAJIB UNTUK PENJUAL
+    // =====================================================
+
     if (_selectedRole == 'seller' && namaUsaha.isEmpty) {
       _showMessage('Nama usaha harus diisi');
       return;
@@ -89,9 +140,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     try {
       final supabase = Supabase.instance.client;
 
-      // =========================
+      // =====================================================
       // REGISTER SUPABASE AUTH
-      // =========================
+      // =====================================================
 
       final response = await supabase.auth.signUp(
         email: email,
@@ -115,9 +166,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       if (!mounted) return;
 
-      // =========================
+      // =====================================================
       // JIKA KONFIRMASI EMAIL AKTIF
-      // =========================
+      // =====================================================
 
       if (response.session == null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -136,14 +187,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
         Navigator.pop(context);
       }
-      // =========================
+      // =====================================================
       // JIKA KONFIRMASI EMAIL NONAKTIF
-      // =========================
+      // =====================================================
       else {
-        // =========================
+        // =====================================================
         // ROLE PENJUAL
         // MENUNGGU PERSETUJUAN ADMIN
-        // =========================
+        // =====================================================
 
         if (_selectedRole == 'seller') {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -158,16 +209,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
           // KEMBALI KE HALAMAN LOGIN
           // PENJUAL TIDAK LANGSUNG MASUK DASHBOARD
+
           await supabase.auth.signOut();
 
           if (!mounted) return;
 
           Navigator.pop(context);
         }
-        // =========================
+        // =====================================================
         // ROLE PEMBELI
         // TETAP MASUK HOME SCREEN
-        // =========================
+        // =====================================================
         else {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -184,9 +236,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         }
       }
     }
-    // =========================
+    // =====================================================
     // ERROR SUPABASE AUTH
-    // =========================
+    // =====================================================
     on AuthException catch (e) {
       if (!mounted) return;
 
@@ -197,9 +249,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
       );
     }
-    // =========================
+    // =====================================================
     // ERROR LAIN
-    // =========================
+    // =====================================================
     catch (e) {
       if (!mounted) return;
 
@@ -210,9 +262,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
       );
     }
-    // =========================
+    // =====================================================
     // SELESAI LOADING
-    // =========================
+    // =====================================================
     finally {
       if (mounted) {
         setState(() {
@@ -222,9 +274,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  // =========================
+  // =====================================================
   // PESAN
-  // =========================
+  // =====================================================
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -232,9 +284,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // =========================
+  // =====================================================
   // DISPOSE
-  // =========================
+  // =====================================================
 
   @override
   void dispose() {
@@ -243,32 +295,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     _addressController.dispose();
-
-    // TAMBAHAN
     _businessNameController.dispose();
 
     super.dispose();
   }
 
-  // =========================
+  // =====================================================
   // BUILD
-  // =========================
+  // =====================================================
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // =========================
+              // =====================================================
               // NAVIGASI
-              // =========================
+              // =====================================================
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -278,7 +326,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       Navigator.pop(context);
                     },
                   ),
-
                   IconButton(
                     icon: const Icon(Icons.arrow_forward, color: Colors.black),
                     onPressed: () {},
@@ -288,9 +335,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 10),
 
-              // =========================
+              // =====================================================
               // LOGO
-              // =========================
+              // =====================================================
               Center(
                 child: Image.asset(
                   'assets/logo.png',
@@ -309,9 +356,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 12),
 
-              // =========================
+              // =====================================================
               // JUDUL
-              // =========================
+              // =====================================================
               const Text(
                 'Selamat Datang !',
                 textAlign: TextAlign.center,
@@ -324,9 +371,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 28),
 
-              // =========================
+              // =====================================================
               // NAMA
-              // =========================
+              // =====================================================
               const Text(
                 'Nama',
                 style: TextStyle(
@@ -345,9 +392,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 16),
 
-              // =========================
+              // =====================================================
               // NO HANDPHONE
-              // =========================
+              // HANYA ANGKA
+              // =====================================================
               const Text(
                 'No handphone',
                 style: TextStyle(
@@ -361,15 +409,21 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               TextField(
                 controller: _phoneController,
-                keyboardType: TextInputType.phone,
+
+                // KEYBOARD ANGKA
+                keyboardType: TextInputType.number,
+
+                // HURUF TIDAK BISA DIKETIK
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+
                 decoration: _inputDecoration('Masukkan no handphone'),
               ),
 
               const SizedBox(height: 16),
 
-              // =========================
+              // =====================================================
               // EMAIL
-              // =========================
+              // =====================================================
               const Text(
                 'Email',
                 style: TextStyle(
@@ -384,14 +438,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
               TextField(
                 controller: _emailController,
                 keyboardType: TextInputType.emailAddress,
-                decoration: _inputDecoration('Masukkan email'),
+                decoration: _inputDecoration('Masukkan email (@gmail.com)'),
               ),
 
               const SizedBox(height: 16),
 
-              // =========================
+              // =====================================================
               // PASSWORD
-              // =========================
+              // =====================================================
               const Text(
                 'Password',
                 style: TextStyle(
@@ -425,9 +479,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 16),
 
-              // =========================
+              // =====================================================
               // ALAMAT
-              // =========================
+              // =====================================================
               const Text(
                 'Alamat Lengkap',
                 style: TextStyle(
@@ -447,9 +501,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 16),
 
-              // =========================
+              // =====================================================
               // PILIH ROLE
-              // =========================
+              // =====================================================
               const Text(
                 'Daftar sebagai',
                 style: TextStyle(
@@ -489,10 +543,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 16),
 
-              // =========================
-              // TAMBAHAN: NAMA USAHA
+              // =====================================================
+              // NAMA USAHA
               // HANYA UNTUK PENJUAL
-              // =========================
+              // =====================================================
               if (_selectedRole == 'seller') ...[
                 const Text(
                   'Nama Usaha',
@@ -520,9 +574,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: 16),
               ],
 
-              // =========================
+              // =====================================================
               // INFORMASI ROLE
-              // =========================
+              // =====================================================
               Text(
                 _selectedRole == 'seller'
                     ? 'Pendaftaran penjual akan menunggu '
@@ -533,9 +587,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 32),
 
-              // =========================
+              // =====================================================
               // BUTTON DAFTAR
-              // =========================
+              // =====================================================
               SizedBox(
                 height: 48,
                 child: ElevatedButton(
@@ -576,9 +630,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // =========================
+  // =====================================================
   // INPUT DECORATION
-  // =========================
+  // =====================================================
 
   InputDecoration _inputDecoration(String hintText) {
     return InputDecoration(

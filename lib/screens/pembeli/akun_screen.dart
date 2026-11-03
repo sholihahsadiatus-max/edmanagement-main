@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -15,12 +15,16 @@ class AkunScreen extends StatefulWidget {
   final bool showScaffold;
   final VoidCallback? onProfileUpdated;
 
+  // Callback navigasi dari HomeScreen
+  final ValueChanged<int>? onBottomNavTap;
+
   const AkunScreen({
     super.key,
     this.nama,
     this.email,
     this.showScaffold = true,
     this.onProfileUpdated,
+    this.onBottomNavTap,
   });
 
   @override
@@ -76,6 +80,7 @@ class _AkunScreenState extends State<AkunScreen> {
       });
     }
 
+    // MEMUAT PROFIL
     try {
       final profile = await _supabase
           .from('profiles')
@@ -102,9 +107,7 @@ class _AkunScreenState extends State<AkunScreen> {
       debugPrint('Gagal memuat profil: $e');
     }
 
-    // =======================================================
     // MEMUAT JUMLAH PESANAN
-    // =======================================================
     try {
       final pesanan = await _supabase
           .from('orders')
@@ -120,9 +123,7 @@ class _AkunScreenState extends State<AkunScreen> {
       debugPrint('Gagal memuat jumlah pesanan: $e');
     }
 
-    // =======================================================
     // MEMUAT JUMLAH PRODUK DALAM KERANJANG
-    // =======================================================
     try {
       final keranjang = await _supabase
           .from('cart_items')
@@ -183,24 +184,26 @@ class _AkunScreenState extends State<AkunScreen> {
         _isUploadingFoto = true;
       });
 
-      final file = File(image.path);
+      final Uint8List fotoBytes = await image.readAsBytes();
 
       final filePath =
           '${user.id}/foto_profil_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-      // UPLOAD FOTO KE SUPABASE STORAGE
       await _supabase.storage
-          .from('avatars')
-          .upload(
+          .from('foto-profil')
+          .uploadBinary(
             filePath,
-            file,
-            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+            fotoBytes,
+            fileOptions: const FileOptions(
+              upsert: true,
+              contentType: 'image/jpeg',
+            ),
           );
 
-      // MENGAMBIL URL FOTO
-      final fotoUrl = _supabase.storage.from('avatars').getPublicUrl(filePath);
+      final fotoUrl = _supabase.storage
+          .from('foto-profil')
+          .getPublicUrl(filePath);
 
-      // MENYIMPAN URL FOTO KE TABEL PROFILES
       await _supabase
           .from('profiles')
           .update({'foto_profil': fotoUrl})
@@ -215,14 +218,13 @@ class _AkunScreenState extends State<AkunScreen> {
       widget.onProfileUpdated?.call();
 
       _tampilkanPesan('Foto profil berhasil diperbarui.');
-    } catch (e) {
-      debugPrint('Gagal mengubah foto profil: $e');
+    } catch (e, stackTrace) {
+      debugPrint('GAGAL UPLOAD FOTO PROFIL: $e');
+      debugPrint('DETAIL ERROR: $stackTrace');
 
       if (!mounted) return;
 
-      _tampilkanPesan(
-        'Gagal mengunggah foto profil. Periksa koneksi dan izin Storage.',
-      );
+      _tampilkanPesan('Gagal mengunggah foto profil: $e');
     } finally {
       if (mounted) {
         setState(() {
@@ -242,7 +244,7 @@ class _AkunScreenState extends State<AkunScreen> {
   }
 
   // =========================================================
-  // WIDGET FOTO PROFIL
+  // FOTO PROFIL
   // =========================================================
   Widget _buildFotoProfil() {
     return InkWell(
@@ -264,7 +266,6 @@ class _AkunScreenState extends State<AkunScreen> {
                   )
                 : null,
           ),
-
           Positioned(
             bottom: 0,
             right: 0,
@@ -303,7 +304,6 @@ class _AkunScreenState extends State<AkunScreen> {
     if (!mounted) return;
 
     await _loadDataAkun();
-
     widget.onProfileUpdated?.call();
   }
 
@@ -417,6 +417,57 @@ class _AkunScreenState extends State<AkunScreen> {
         Text(
           'ED Management merupakan aplikasi katalog dan '
           'pemesanan produk UMKM.',
+        ),
+      ],
+    );
+  }
+
+  // =========================================================
+  // NAVIGASI BOTTOM NAVIGATION
+  // =========================================================
+  void _onBottomNavigationTap(int index) {
+    if (index == 3) return;
+
+    // Navigasi dikelola oleh HomeScreen.
+    if (widget.onBottomNavTap != null) {
+      widget.onBottomNavTap!(index);
+      return;
+    }
+
+    // Jika AkunScreen berdiri sendiri.
+    if (index == 0 || index == 1) {
+      Navigator.pop(context, index);
+    } else if (index == 2) {
+      _bukaKeranjang();
+    }
+  }
+
+  // =========================================================
+  // BOTTOM NAVIGATION BAR
+  // =========================================================
+  Widget _buildBottomNavigationBar() {
+    return BottomNavigationBar(
+      currentIndex: 3,
+      type: BottomNavigationBarType.fixed,
+      backgroundColor: Colors.white,
+      selectedItemColor: primaryColor,
+      unselectedItemColor: Colors.grey,
+      selectedFontSize: 12,
+      unselectedFontSize: 12,
+      onTap: _onBottomNavigationTap,
+      items: const [
+        BottomNavigationBarItem(icon: Icon(Icons.home_outlined), label: 'Home'),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.grid_view_rounded),
+          label: 'Kategori',
+        ),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.shopping_cart_outlined),
+          label: 'Keranjang',
+        ),
+        BottomNavigationBarItem(
+          icon: Icon(Icons.person_outline),
+          label: 'Akun',
         ),
       ],
     );
@@ -578,9 +629,7 @@ class _AkunScreenState extends State<AkunScreen> {
                     child: Row(
                       children: [
                         _buildFotoProfil(),
-
                         const SizedBox(width: 13),
-
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -594,9 +643,7 @@ class _AkunScreenState extends State<AkunScreen> {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-
                               const SizedBox(height: 5),
-
                               Text(
                                 _email,
                                 maxLines: 1,
@@ -606,9 +653,7 @@ class _AkunScreenState extends State<AkunScreen> {
                                   color: Colors.black54,
                                 ),
                               ),
-
                               const SizedBox(height: 8),
-
                               InkWell(
                                 onTap: _editAkun,
                                 child: const Row(
@@ -697,18 +742,14 @@ class _AkunScreenState extends State<AkunScreen> {
                           subtitle: 'Lihat status dan riwayat pesanan',
                           onTap: _bukaPesanan,
                         ),
-
                         _buildDivider(),
-
                         _buildMenuItem(
                           icon: Icons.shopping_cart_outlined,
                           title: 'Keranjang',
                           subtitle: 'Lihat produk yang akan dipesan',
                           onTap: _bukaKeranjang,
                         ),
-
                         _buildDivider(),
-
                         _buildMenuItem(
                           icon: Icons.location_on_outlined,
                           title: 'Alamat Saya',
@@ -748,9 +789,7 @@ class _AkunScreenState extends State<AkunScreen> {
                           subtitle: 'Ubah informasi profil Anda',
                           onTap: _editAkun,
                         ),
-
                         _buildDivider(),
-
                         _buildMenuItem(
                           icon: Icons.info_outline,
                           title: 'Tentang Aplikasi',
@@ -785,13 +824,16 @@ class _AkunScreenState extends State<AkunScreen> {
             ),
     );
 
+    // JIKA DIPANGGIL DARI HOMESCREEN
     if (!widget.showScaffold) {
       return content;
     }
 
+    // JIKA DIBUKA SECARA MANDIRI
     return Scaffold(
       backgroundColor: backgroundColor,
       body: SafeArea(child: content),
+      bottomNavigationBar: _buildBottomNavigationBar(),
     );
   }
 }
