@@ -461,12 +461,55 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                   IconButton(
                     tooltip: 'Chat penjual',
                     onPressed: () {
+                      // Mengambil informasi produk yang sedang dibuka
+                      final namaProduk =
+                          widget.product['nama_produk'] ??
+                          widget.product['name'] ??
+                          'Produk UMKM';
+
+                      final fotoProduk =
+                          widget.product['foto_url'] ??
+                          widget.product['image'] ??
+                          '';
+
+                      final hargaProduk = _priceToInt(
+                        widget.product['harga'] ??
+                            widget.product['price'] ??
+                            '0',
+                      );
+
+                      final deskripsiProduk =
+                          widget.product['deskripsi'] ??
+                          widget.product['description'] ??
+                          '';
+
+                      final variants = _getVariants();
+
+                      final selectedVariant =
+                          variants.isNotEmpty &&
+                              _selectedVariantIndex < variants.length
+                          ? variants[_selectedVariantIndex]
+                          : '';
+
+                      // Data produk diteruskan ke halaman chat
+                      final Map<String, String> chatProduct = {
+                        ...widget.product,
+                        'id': widget.product['id'] ?? '',
+                        'product_id': widget.product['id'] ?? '',
+                        'nama_produk': namaProduk,
+                        'foto_url': fotoProduk,
+                        'harga': hargaProduk.toString(),
+                        'deskripsi': deskripsiProduk,
+                        'varian': selectedVariant,
+                      };
+
                       Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => ChatPenjualScreen(
                             sellerId: sellerId,
                             namaPenjual: namaPenjual,
+                            product: chatProduct,
                           ),
                         ),
                       );

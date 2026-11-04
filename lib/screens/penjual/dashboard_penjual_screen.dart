@@ -5,6 +5,7 @@ import 'laporan_penjualan_screen.dart';
 import 'pengaturan_akun_screen.dart';
 import 'stok_produk_screen.dart';
 import 'toko_saya_screen.dart';
+import 'chat_masuk_screen.dart';
 
 class DashboardPenjualScreen extends StatefulWidget {
   final VoidCallback onKelolaProduk;
@@ -165,6 +166,13 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
     setState(() {
       _ringkasanFuture = _ambilRingkasanProduk();
     });
+  }
+
+  void _bukaChatMasuk() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const ChatMasukScreen()),
+    );
   }
 
   // =========================================================
@@ -343,6 +351,13 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
             const SizedBox(height: 20),
 
             _judulBagian('Menu Penjual'),
+            // MENU CHAT PEMBELI.
+            _kartuMenu(
+              ikon: Icons.chat_bubble_outline,
+              judul: 'Chat Pembeli',
+              deskripsi: 'Lihat dan balas pesan dari pembeli.',
+              aksi: _bukaChatMasuk,
+            ),
 
             // MENU KELOLA PRODUK.
             _kartuMenu(
