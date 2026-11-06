@@ -43,6 +43,10 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
   bool isUploading = false;
   bool isLoggingOut = false;
 
+  // =====================================================
+  // ID PENJUAL YANG SEDANG LOGIN
+  // =====================================================
+
   String get userId {
     final user = supabase.auth.currentUser;
 
@@ -60,30 +64,57 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
   }
 
   // =====================================================
-  // MENGAMBIL DATA TOKO
+  // MENGAMBIL DATA PROFIL DAN TOKO
   // =====================================================
 
   Future<void> _ambilDataToko() async {
     try {
-      final data = await supabase
+      final id = userId;
+
+      // Mengambil nama dan foto dari tabel profiles.
+      final profile = await supabase
+          .from('profiles')
+          .select('nama, foto_profil')
+          .eq('id', id)
+          .maybeSingle();
+
+      // Mengambil informasi toko.
+      final toko = await supabase
           .from('store_settings')
           .select()
-          .eq('seller_id', userId)
+          .eq('seller_id', id)
           .maybeSingle();
 
       if (!mounted) return;
 
-      if (data != null) {
-        setState(() {
-          namaToko = data['nama_toko'] ?? 'Toko UMKM Saya';
-          deskripsiToko =
-              data['deskripsi_toko'] ??
-              'Kelola informasi dan aktivitas tokomu.';
-          nomorWhatsApp = data['nomor_whatsapp'] ?? '';
-          fotoUrl = data['foto_url'];
-        });
-      }
+      final namaProfile = profile?['nama']?.toString().trim() ?? '';
+      final namaStore = toko?['nama_toko']?.toString().trim() ?? '';
+
+      final fotoProfile = profile?['foto_profil']?.toString() ?? '';
+      final fotoStore = toko?['foto_url']?.toString() ?? '';
+
+      setState(() {
+        namaToko = namaProfile.isNotEmpty
+            ? namaProfile
+            : namaStore.isNotEmpty
+            ? namaStore
+            : 'Toko UMKM Saya';
+
+        deskripsiToko =
+            toko?['deskripsi_toko'] ?? 'Kelola informasi dan aktivitas tokomu.';
+
+        nomorWhatsApp = toko?['nomor_whatsapp'] ?? '';
+
+        fotoUrl = fotoProfile.isNotEmpty
+            ? fotoProfile
+            : fotoStore.isNotEmpty
+            ? fotoStore
+            : null;
+
+        fotoToko = null;
+      });
     } catch (e) {
+      debugPrint('ERROR AMBIL DATA TOKO: $e');
       _tampilkanPesan('Gagal mengambil data toko: $e');
     } finally {
       if (mounted) {
@@ -102,8 +133,15 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
     required String nama,
     required String deskripsi,
   }) async {
+    final id = userId;
+
+    // Menyimpan nama toko ke profiles.
+    // Kolom nama digunakan oleh Detail Toko pembeli.
+    await supabase.from('profiles').update({'nama': nama}).eq('id', id);
+
+    // Menyimpan nama dan deskripsi ke store_settings.
     await supabase.from('store_settings').upsert({
-      'seller_id': userId,
+      'seller_id': id,
       'nama_toko': nama,
       'deskripsi_toko': deskripsi,
     }, onConflict: 'seller_id');
@@ -154,8 +192,12 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
         isUploading = true;
       });
 
-      final path = '$userId/foto_toko.$extension';
+      final id = userId;
 
+      // Lokasi penyimpanan foto di Supabase Storage.
+      final path = '$id/foto_toko.$extension';
+
+      // Upload foto.
       await supabase.storage
           .from('foto-profil')
           .uploadBinary(
@@ -167,23 +209,37 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
             ),
           );
 
+      // Mengambil URL foto.
       final String url = supabase.storage
           .from('foto-profil')
           .getPublicUrl(path);
 
+      // Menambahkan penanda waktu agar foto terbaru
+      // tidak tertahan oleh cache gambar.
+      final String fotoTerbaru =
+          '$url?t=${DateTime.now().millisecondsSinceEpoch}';
+
+      // Menyimpan foto ke profiles.
+      // Detail Toko pembeli membaca foto dari kolom ini.
+      await supabase
+          .from('profiles')
+          .update({'foto_profil': fotoTerbaru})
+          .eq('id', id);
+
+      // Menyimpan foto juga ke store_settings.
       await supabase.from('store_settings').upsert({
-        'seller_id': userId,
-        'foto_url': url,
+        'seller_id': id,
+        'foto_url': fotoTerbaru,
       }, onConflict: 'seller_id');
 
       if (!mounted) return;
 
       setState(() {
         fotoToko = bytes;
-        fotoUrl = url;
+        fotoUrl = fotoTerbaru;
       });
 
-      _tampilkanPesan('Foto profil toko berhasil diperbarui.');
+      _tampilkanPesan('Foto toko berhasil diperbarui.');
     } on StorageException catch (e) {
       debugPrint('STORAGE MESSAGE: ${e.message}');
       debugPrint('STORAGE STATUS: ${e.statusCode}');
@@ -193,7 +249,7 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
     } catch (e) {
       debugPrint('UPLOAD FOTO ERROR: $e');
 
-      _tampilkanPesan('Gagal mengunggah foto toko: $e');
+      _tampilkanPesan('Gagal menyimpan foto toko: $e');
     } finally {
       if (mounted) {
         setState(() {
@@ -202,6 +258,10 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
       }
     }
   }
+
+  // =====================================================
+  // CONTENT TYPE FOTO
+  // =====================================================
 
   String _contentType(String extension) {
     switch (extension) {
@@ -228,6 +288,10 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
     await _ambilDataToko();
   }
 
+  // =====================================================
+  // MEMBUKA EDIT PROFIL TOKO
+  // =====================================================
+
   Future<void> _bukaEditProfil() async {
     final hasil = await Navigator.push<Map<String, String>>(
       context,
@@ -251,6 +315,7 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
 
       _tampilkanPesan('Profil toko berhasil diperbarui.');
     } catch (e) {
+      debugPrint('ERROR SIMPAN PROFIL: $e');
       _tampilkanPesan('Gagal menyimpan profil toko: $e');
     }
   }
@@ -260,10 +325,8 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
   // =====================================================
 
   Future<void> _keluar() async {
-    // Mencegah logout dipanggil berulang kali.
     if (isLoggingOut) return;
 
-    // Menampilkan konfirmasi logout.
     final konfirmasi = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -302,13 +365,10 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
     });
 
     try {
-      // Mengakhiri sesi login Supabase.
       await supabase.auth.signOut();
 
       if (!mounted) return;
 
-      // Menghapus seluruh halaman sebelumnya
-      // dan langsung membuka halaman Login.
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const LoginScreen()),
         (route) => false,
@@ -355,6 +415,11 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
       radius: 42,
       backgroundColor: warnaHijauMudaToko,
       backgroundImage: imageProvider,
+      onBackgroundImageError: imageProvider == null
+          ? null
+          : (exception, stackTrace) {
+              debugPrint('ERROR FOTO TOKO: $exception');
+            },
       child: imageProvider == null
           ? const Icon(Icons.storefront, color: warnaHijauToko, size: 42)
           : null,
@@ -606,7 +671,6 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
 
 // =====================================================
 // HALAMAN EDIT PROFIL TOKO
-// HANYA NAMA DAN DESKRIPSI
 // =====================================================
 
 class EditProfilTokoScreen extends StatefulWidget {
@@ -721,7 +785,9 @@ class _EditProfilTokoScreenState extends State<EditProfilTokoScreen> {
                   ),
                 ),
                 onPressed: () {
-                  if (!_formKey.currentState!.validate()) return;
+                  if (!_formKey.currentState!.validate()) {
+                    return;
+                  }
 
                   Navigator.pop(context, {
                     'nama': _namaController.text.trim(),
@@ -740,7 +806,6 @@ class _EditProfilTokoScreenState extends State<EditProfilTokoScreen> {
 
 // =====================================================
 // HALAMAN NOMOR WHATSAPP
-// HANYA NOMOR WHATSAPP
 // =====================================================
 
 class NomorWhatsAppScreen extends StatefulWidget {
@@ -769,6 +834,10 @@ class _NomorWhatsAppScreenState extends State<NomorWhatsAppScreen> {
     super.dispose();
   }
 
+  // =====================================================
+  // MENGAMBIL NOMOR WHATSAPP
+  // =====================================================
+
   Future<void> _ambilNomorWhatsApp() async {
     try {
       final user = supabase.auth.currentUser;
@@ -796,6 +865,10 @@ class _NomorWhatsAppScreenState extends State<NomorWhatsAppScreen> {
       }
     }
   }
+
+  // =====================================================
+  // MENYIMPAN NOMOR WHATSAPP
+  // =====================================================
 
   Future<void> _simpanNomorWhatsApp() async {
     final nomor = _nomorController.text.trim();
@@ -841,6 +914,10 @@ class _NomorWhatsAppScreenState extends State<NomorWhatsAppScreen> {
 
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pesan)));
   }
+
+  // =====================================================
+  // TAMPILAN NOMOR WHATSAPP
+  // =====================================================
 
   @override
   Widget build(BuildContext context) {

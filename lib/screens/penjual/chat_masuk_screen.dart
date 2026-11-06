@@ -13,20 +13,82 @@ class ChatMasukScreen extends StatefulWidget {
 class _ChatMasukScreenState extends State<ChatMasukScreen> {
   final supabase = Supabase.instance.client;
 
+  static const Color warnaUtama = Color(0xFF006B42);
+  static const Color warnaLatar = Color(0xFFF5F7F6);
+
+  // Cache profil agar tidak mengambil profil berulang kali.
+  final Map<String, Future<Map<String, dynamic>?>> _cacheProfil = {};
+
   String? get sellerId => supabase.auth.currentUser?.id;
 
   // ==========================================
-  // FORMAT HARGA
+  // AMBIL PROFIL PEMBELI
   // ==========================================
 
-  String _formatHarga(dynamic harga) {
-    final nilai = double.tryParse(harga?.toString() ?? '0') ?? 0;
+  Future<Map<String, dynamic>?> _ambilProfilPembeli(String buyerId) {
+    return _cacheProfil.putIfAbsent(buyerId, () async {
+      try {
+        final data = await supabase
+            .from('profiles')
+            .select('id, nama, foto_profil')
+            .eq('id', buyerId)
+            .maybeSingle();
 
-    final hasil = nilai
-        .toStringAsFixed(0)
-        .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (match) => '.');
+        return data;
+      } catch (e) {
+        debugPrint('Gagal mengambil profil pembeli: $e');
+        return null;
+      }
+    });
+  }
 
-    return 'Rp$hasil';
+  // ==========================================
+  // NAMA PEMBELI
+  // ==========================================
+
+  String _ambilNamaPembeli(Map<String, dynamic>? profil) {
+    final nama = profil?['nama']?.toString().trim() ?? '';
+
+    return nama.isNotEmpty ? nama : 'Pembeli';
+  }
+
+  // ==========================================
+  // FOTO PROFIL PEMBELI
+  // ==========================================
+
+  String _ambilFotoProfil(Map<String, dynamic>? profil) {
+    final foto = profil?['foto_profil']?.toString().trim() ?? '';
+
+    if (foto.startsWith('https://') || foto.startsWith('http://')) {
+      return foto;
+    }
+
+    return '';
+  }
+
+  Widget _fotoDefault() {
+    return const Center(child: Icon(Icons.person, color: warnaUtama, size: 32));
+  }
+
+  Widget _buildFotoProfil(String foto) {
+    return Container(
+      width: 58,
+      height: 58,
+      decoration: const BoxDecoration(
+        color: Color(0xFFE8F1EC),
+        shape: BoxShape.circle,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: foto.isNotEmpty
+          ? Image.network(
+              foto,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                return _fotoDefault();
+              },
+            )
+          : _fotoDefault(),
+    );
   }
 
   // ==========================================
@@ -46,45 +108,6 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
     final menit = local.minute.toString().padLeft(2, '0');
 
     return '$jam:$menit';
-  }
-
-  // ==========================================
-  // GAMBAR PRODUK
-  // ==========================================
-
-  Widget _gambarProduk(String foto) {
-    if (foto.isEmpty) {
-      return Container(
-        width: 55,
-        height: 55,
-        decoration: BoxDecoration(
-          color: Colors.grey.shade200,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: const Icon(Icons.shopping_bag_outlined, color: Colors.grey),
-      );
-    }
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: Image.network(
-        foto,
-        width: 55,
-        height: 55,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          return Container(
-            width: 55,
-            height: 55,
-            color: Colors.grey.shade200,
-            child: const Icon(
-              Icons.image_not_supported_outlined,
-              color: Colors.grey,
-            ),
-          );
-        },
-      ),
-    );
   }
 
   // ==========================================
@@ -108,7 +131,7 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
     for (final message in messages) {
       final senderId = message['sender_id']?.toString();
 
-      // Hanya pesan dari pembeli yang dihitung.
+      // Abaikan pesan yang dikirim penjual sendiri.
       if (senderId == user.id) continue;
 
       final createdAt = DateTime.tryParse(
@@ -130,12 +153,48 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
   // ==========================================
 
   void _bukaDetailChat(BuildContext context, Map<String, dynamic> chat) {
+    final idChat = chat['id']?.toString() ?? '';
+    final idPembeli = chat['buyer_id']?.toString() ?? '';
+
+    if (idChat.isEmpty || idPembeli.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Data room chat tidak lengkap.')),
+      );
+      return;
+    }
+
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => DetailChatPenjualScreen(
-          chatId: chat['id'].toString(),
-          buyerId: chat['buyer_id'].toString(),
+        builder: (context) =>
+            DetailChatPenjualScreen(chatId: idChat, buyerId: idPembeli),
+      ),
+    );
+  }
+
+  // ==========================================
+  // BADGE PESAN BELUM DIBACA
+  // ==========================================
+
+  Widget _buildBadgeBelumDibaca(int jumlah) {
+    if (jumlah <= 0) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: const BoxDecoration(
+        color: warnaUtama,
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        jumlah > 99 ? '99+' : jumlah.toString(),
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -146,152 +205,210 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
   // ==========================================
 
   Widget _buildItemChat(Map<String, dynamic> chat) {
-    final chatId = chat['id'].toString();
-
-    final namaProduk = chat['product_name']?.toString() ?? 'Produk UMKM';
-
-    final fotoProduk = chat['product_image']?.toString() ?? '';
-
-    final hargaProduk = _formatHarga(chat['product_price']);
-
+    final idChat = chat['id']?.toString() ?? '';
     final buyerId = chat['buyer_id']?.toString() ?? '';
 
-    final namaPembeli = buyerId.isEmpty
-        ? 'Pembeli'
-        : 'Pembeli ${buyerId.substring(0, buyerId.length > 8 ? 8 : buyerId.length)}';
+    if (idChat.isEmpty || buyerId.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: supabase
-          .from('messages')
-          .stream(primaryKey: ['id'])
-          .eq('chat_id', chatId)
-          .order('created_at', ascending: true),
-      builder: (context, snapshot) {
-        final messages = snapshot.data ?? [];
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _ambilProfilPembeli(buyerId),
+      builder: (context, profilSnapshot) {
+        final profil = profilSnapshot.data;
 
-        final pesanTerakhir = messages.isNotEmpty ? messages.last : null;
+        final namaPembeli = _ambilNamaPembeli(profil);
+        final fotoProfil = _ambilFotoProfil(profil);
 
-        final isiPesanTerakhir =
-            pesanTerakhir?['message']?.toString() ?? 'Belum ada pesan';
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          key: ValueKey('messages_$idChat'),
+          stream: supabase
+              .from('messages')
+              .stream(primaryKey: ['id'])
+              .eq('chat_id', idChat)
+              .order('created_at', ascending: true),
+          builder: (context, snapshot) {
+            final messages = snapshot.data ?? [];
 
-        final waktuPesan = _formatWaktu(pesanTerakhir?['created_at']);
+            final pesanTerakhir = messages.isNotEmpty ? messages.last : null;
 
-        final jumlahBelumDibaca = _hitungBelumDibaca(
-          messages,
-          chat['seller_last_read_at'],
-        );
+            final isiPesanTerakhir =
+                pesanTerakhir?['message']?.toString() ??
+                (snapshot.connectionState == ConnectionState.waiting
+                    ? 'Memuat pesan...'
+                    : 'Belum ada pesan');
 
-        return InkWell(
-          onTap: () => _bukaDetailChat(context, chat),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
-            decoration: BoxDecoration(
+            final waktuPesan = _formatWaktu(pesanTerakhir?['created_at']);
+
+            final jumlahBelumDibaca = _hitungBelumDibaca(
+              messages,
+              chat['seller_last_read_at'],
+            );
+
+            final pesanDariPenjual =
+                pesanTerakhir?['sender_id']?.toString() ==
+                supabase.auth.currentUser?.id;
+
+            return Card(
+              margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              elevation: 1,
+              shadowColor: Colors.black.withValues(alpha: 0.04),
               color: Colors.white,
-              border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
-            ),
-            child: Row(
-              children: [
-                _gambarProduk(fotoProduk),
-                const SizedBox(width: 12),
-
-                // INFORMASI CHAT
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(17),
+                side: BorderSide(color: Colors.grey.shade100),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _bukaDetailChat(context, chat),
+                child: Padding(
+                  padding: const EdgeInsets.all(13),
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              namaPembeli,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            waktuPesan,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ],
-                      ),
+                      _buildFotoProfil(fotoProfil),
 
-                      const SizedBox(height: 4),
+                      const SizedBox(width: 13),
 
-                      Text(
-                        namaProduk,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF006B42),
-                        ),
-                      ),
-
-                      Text(
-                        hargaProduk,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey,
-                        ),
-                      ),
-
-                      const SizedBox(height: 5),
-
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              isiPesanTerakhir,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey.shade600,
-                              ),
-                            ),
-                          ),
-
-                          if (jumlahBelumDibaca > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 3,
-                              ),
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF006B42),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(
-                                jumlahBelumDibaca > 99
-                                    ? '99+'
-                                    : jumlahBelumDibaca.toString(),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // NAMA DAN WAKTU
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    namaPembeli,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF202A25),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  waktuPesan,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: jumlahBelumDibaca > 0
+                                        ? warnaUtama
+                                        : Colors.grey.shade500,
+                                    fontWeight: jumlahBelumDibaca > 0
+                                        ? FontWeight.w600
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                              ],
                             ),
-                        ],
+
+                            const SizedBox(height: 7),
+
+                            // PESAN TERAKHIR
+                            Row(
+                              children: [
+                                if (pesanDariPenjual)
+                                  Text(
+                                    'Anda: ',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.grey.shade500,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+
+                                Expanded(
+                                  child: Text(
+                                    isiPesanTerakhir,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: jumlahBelumDibaca > 0
+                                          ? const Color(0xFF303A34)
+                                          : Colors.grey.shade600,
+                                      fontWeight: jumlahBelumDibaca > 0
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                ),
+
+                                const SizedBox(width: 7),
+
+                                _buildBadgeBelumDibaca(jumlahBelumDibaca),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(width: 5),
+
+                      Icon(
+                        Icons.chevron_right,
+                        size: 20,
+                        color: Colors.grey.shade400,
                       ),
                     ],
                   ),
                 ),
-
-                const SizedBox(width: 8),
-
-                const Icon(Icons.chevron_right, color: Colors.grey),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
+    );
+  }
+
+  // ==========================================
+  // CHAT KOSONG
+  // ==========================================
+
+  Widget _buildChatKosong() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(25),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 85,
+              height: 85,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8F1EC),
+                borderRadius: BorderRadius.circular(25),
+              ),
+              child: const Icon(
+                Icons.chat_bubble_outline_rounded,
+                color: warnaUtama,
+                size: 42,
+              ),
+            ),
+
+            const SizedBox(height: 18),
+
+            const Text(
+              'Belum Ada Chat',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF26332B),
+              ),
+            ),
+
+            const SizedBox(height: 7),
+
+            Text(
+              'Pesan dari pembeli akan muncul di sini.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -310,21 +427,39 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F6),
+      backgroundColor: warnaLatar,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF006B42),
+        backgroundColor: warnaUtama,
         foregroundColor: Colors.white,
-        title: const Text(
-          'Chat Pembeli',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        elevation: 0,
+        titleSpacing: 18,
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Chat Pembeli',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            SizedBox(height: 2),
+            Text(
+              'Pesan dari pembeli',
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.white70,
+                fontWeight: FontWeight.normal,
+              ),
+            ),
+          ],
         ),
       ),
+
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: supabase
             .from('chats')
             .stream(primaryKey: ['id'])
             .eq('seller_id', idPenjual)
             .order('created_at', ascending: false),
+
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Center(
@@ -333,36 +468,29 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
                 child: Text(
                   'Gagal memuat daftar chat:\n${snapshot.error}',
                   textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.red, fontSize: 13),
                 ),
               ),
             );
           }
 
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              !snapshot.hasData) {
             return const Center(
-              child: CircularProgressIndicator(color: Color(0xFF006B42)),
+              child: CircularProgressIndicator(color: warnaUtama),
             );
           }
 
+          // Ambil semua room milik penjual.
+          // Jangan filter berdasarkan product_id.
           final chats = snapshot.data ?? [];
 
           if (chats.isEmpty) {
-            return const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.chat_bubble_outline, size: 55, color: Colors.grey),
-                  SizedBox(height: 12),
-                  Text(
-                    'Belum ada pesan dari pembeli.',
-                    style: TextStyle(color: Colors.grey, fontSize: 14),
-                  ),
-                ],
-              ),
-            );
+            return _buildChatKosong();
           }
 
           return ListView.builder(
+            padding: const EdgeInsets.only(top: 9, bottom: 20),
             itemCount: chats.length,
             itemBuilder: (context, index) {
               return _buildItemChat(chats[index]);

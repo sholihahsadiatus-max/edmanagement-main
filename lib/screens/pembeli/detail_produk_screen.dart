@@ -17,6 +17,11 @@ class DetailProductScreen extends StatefulWidget {
 }
 
 class _DetailProductScreenState extends State<DetailProductScreen> {
+  final SupabaseClient supabase = Supabase.instance.client;
+
+  static const Color primaryColor = Color(0xFF006B42);
+  static const Color backgroundColor = Color(0xFFF5F7F6);
+
   int _selectedVariantIndex = 0;
   int _quantity = 1;
 
@@ -24,13 +29,23 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   bool _isAddingToCart = false;
   bool _isBuyingNow = false;
 
-  final Color primaryColor = const Color(0xFF006B42);
-  final Color backgroundColor = const Color(0xFFF5F7F6);
+  late Future<Map<String, dynamic>> _sellerFuture;
+  late Future<Map<String, dynamic>?> _storeFuture;
+  late Future<List<Map<String, dynamic>>> _reviewsFuture;
 
-  final SupabaseClient supabase = Supabase.instance.client;
+  String get _sellerId => widget.product['seller_id'] ?? '';
+
+  @override
+  void initState() {
+    super.initState();
+
+    _sellerFuture = _loadSeller();
+    _storeFuture = _loadStore();
+    _reviewsFuture = _loadReviews();
+  }
 
   // =========================================================
-  // KONVERSI HARGA
+  // FORMAT HARGA
   // =========================================================
 
   int _priceToInt(dynamic value) {
@@ -38,10 +53,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
     if (value is int) return value;
     if (value is double) return value.toInt();
 
-    final raw = value.toString().trim();
-
-    // Harga dari database biasanya berupa angka tanpa simbol Rp.
-    final cleaned = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    final cleaned = value.toString().replaceAll(RegExp(r'[^0-9]'), '');
 
     return int.tryParse(cleaned) ?? 0;
   }
@@ -58,7 +70,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // MENGAMBIL VARIAN PRODUK
+  // VARIAN PRODUK
   // =========================================================
 
   List<String> _getVariants() {
@@ -89,32 +101,44 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
 
   Widget _imageFallback() {
     return Container(
-      color: Colors.grey.shade200,
+      width: double.infinity,
+      height: double.infinity,
+      color: const Color(0xFFF1F3F1),
       alignment: Alignment.center,
-      child: const Icon(
+      child: Icon(
         Icons.image_not_supported_outlined,
         size: 55,
-        color: Colors.grey,
+        color: Colors.grey.shade400,
       ),
     );
   }
 
   Widget _buildProductImage(String imagePath) {
-    if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
+    final path = imagePath.trim();
+
+    if (path.startsWith('http://') || path.startsWith('https://')) {
       return Image.network(
-        imagePath,
+        path,
+        key: ValueKey(path),
         width: double.infinity,
+        height: double.infinity,
         fit: BoxFit.contain,
         errorBuilder: (context, error, stackTrace) {
+          return _imageFallback();
+        },
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+
           return _imageFallback();
         },
       );
     }
 
-    if (imagePath.isNotEmpty) {
+    if (path.isNotEmpty) {
       return Image.asset(
-        imagePath,
+        path,
         width: double.infinity,
+        height: double.infinity,
         fit: BoxFit.contain,
         errorBuilder: (context, error, stackTrace) {
           return _imageFallback();
@@ -126,37 +150,166 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // FOTO PROFIL PENJUAL
+  // FOTO TOKO
   // =========================================================
 
   Widget _buildSellerAvatar(String fotoProfil) {
-    if (fotoProfil.startsWith('http://') || fotoProfil.startsWith('https://')) {
-      return CircleAvatar(
-        radius: 25,
-        backgroundColor: primaryColor.withValues(alpha: 0.10),
-        backgroundImage: NetworkImage(fotoProfil),
-        onBackgroundImageError: (exception, stackTrace) {},
-      );
+    final photo = fotoProfil.trim();
+
+    return Container(
+      width: 58,
+      height: 58,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFFE5F1E9),
+        border: Border.all(color: primaryColor.withValues(alpha: 0.15)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: photo.startsWith('http://') || photo.startsWith('https://')
+          ? Image.network(
+              photo,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                return _sellerPlaceholder();
+              },
+            )
+          : _sellerPlaceholder(),
+    );
+  }
+
+  Widget _sellerPlaceholder() {
+    return const Center(
+      child: Icon(Icons.storefront_rounded, color: primaryColor, size: 29),
+    );
+  }
+
+  // =========================================================
+  // HELPER DATA
+  // =========================================================
+
+  String _firstNotEmpty(List<dynamic> values, {String fallback = ''}) {
+    for (final value in values) {
+      final text = value?.toString().trim() ?? '';
+
+      if (text.isNotEmpty && text != 'null') {
+        return text;
+      }
     }
 
-    return CircleAvatar(
-      radius: 25,
-      backgroundColor: primaryColor.withValues(alpha: 0.10),
-      child: Icon(Icons.storefront, color: primaryColor, size: 28),
-    );
+    return fallback;
+  }
+
+  // =========================================================
+  // MENGAMBIL PROFIL DAN INFORMASI TOKO
+  // =========================================================
+
+  Future<Map<String, dynamic>> _loadSeller() async {
+    Map<String, dynamic> profile = {};
+    Map<String, dynamic> store = {};
+
+    if (_sellerId.isEmpty) {
+      return {
+        'nama_toko': 'Penjual UMKM',
+        'foto_toko': '',
+        'alamat': '',
+        'nomor_telepon': '',
+        'deskripsi_toko': '',
+      };
+    }
+
+    // Mengambil profil penjual.
+    try {
+      final result = await supabase
+          .from('profiles')
+          .select('id, nama, nama_usaha, no_handphone, alamat, foto_profil')
+          .eq('id', _sellerId)
+          .maybeSingle();
+
+      if (result != null) {
+        profile = Map<String, dynamic>.from(result);
+      }
+    } catch (e) {
+      debugPrint('Gagal mengambil profil penjual: $e');
+    }
+
+    // Mengambil informasi toko.
+    try {
+      final result = await supabase
+          .from('store_settings')
+          .select('nama_toko, deskripsi_toko, foto_url, nomor_whatsapp')
+          .eq('seller_id', _sellerId)
+          .maybeSingle();
+
+      if (result != null) {
+        store = Map<String, dynamic>.from(result);
+      }
+    } catch (e) {
+      debugPrint('Gagal mengambil informasi toko: $e');
+    }
+
+    // RPC menjadi cadangan apabila profil langsung tidak tersedia.
+    if (profile.isEmpty) {
+      try {
+        final rpcResult = await supabase.rpc(
+          'get_public_seller_profile',
+          params: {'p_seller_id': _sellerId},
+        );
+
+        if (rpcResult is List && rpcResult.isNotEmpty) {
+          profile = Map<String, dynamic>.from(rpcResult.first as Map);
+        } else if (rpcResult is Map) {
+          profile = Map<String, dynamic>.from(rpcResult);
+        }
+      } catch (e) {
+        debugPrint('Gagal mengambil RPC profil penjual: $e');
+      }
+    }
+
+    final productStoreName = _firstNotEmpty([
+      widget.product['store_name'],
+      widget.product['nama_penjual'],
+    ]);
+
+    return {
+      'nama_toko': _firstNotEmpty([
+        store['nama_toko'],
+        profile['nama_usaha'],
+        profile['nama'],
+        productStoreName,
+      ], fallback: 'Penjual UMKM'),
+
+      'foto_toko': _firstNotEmpty([store['foto_url'], profile['foto_profil']]),
+
+      'deskripsi_toko': _firstNotEmpty([store['deskripsi_toko']]),
+
+      'nomor_telepon': _firstNotEmpty([
+        store['nomor_whatsapp'],
+        profile['no_handphone'],
+      ]),
+
+      'alamat': _firstNotEmpty([profile['alamat']]),
+    };
   }
 
   // =========================================================
   // STATUS TOKO
   // =========================================================
 
-  Widget _buildStoreStatus(String sellerId) {
+  Future<Map<String, dynamic>?> _loadStore() async {
+    if (_sellerId.isEmpty) return null;
+
+    final result = await supabase
+        .from('store_settings')
+        .select('is_open, jam_buka, jam_tutup')
+        .eq('seller_id', _sellerId)
+        .maybeSingle();
+
+    return result;
+  }
+
+  Widget _buildStoreStatus() {
     return FutureBuilder<Map<String, dynamic>?>(
-      future: supabase
-          .from('store_settings')
-          .select('is_open, jam_buka, jam_tutup')
-          .eq('seller_id', sellerId)
-          .maybeSingle(),
+      future: _storeFuture,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return const Text(
@@ -182,7 +335,9 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         }
 
         final isOpen = store['is_open'] == true;
+
         final openTime = store['jam_buka']?.toString() ?? '';
+
         final closeTime = store['jam_tutup']?.toString() ?? '';
 
         final hours = openTime.isNotEmpty && closeTime.isNotEmpty
@@ -196,7 +351,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
               size: 9,
               color: isOpen ? Colors.green : Colors.red,
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 '${isOpen ? 'Toko buka' : 'Toko tutup'}$hours',
@@ -213,16 +368,28 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // RATING DAN ULASAN PENJUAL
+  // MENGAMBIL ULASAN
   // =========================================================
 
-  Widget _buildSellerRating(String sellerId) {
+  Future<List<Map<String, dynamic>>> _loadReviews() async {
+    if (_sellerId.isEmpty) return [];
+
+    final result = await supabase
+        .from('reviews')
+        .select('rating, ulasan, created_at')
+        .eq('seller_id', _sellerId)
+        .order('created_at', ascending: false);
+
+    return List<Map<String, dynamic>>.from(result);
+  }
+
+  // =========================================================
+  // RATING DAN ULASAN
+  // =========================================================
+
+  Widget _buildSellerRating() {
     return FutureBuilder<List<Map<String, dynamic>>>(
-      future: supabase
-          .from('reviews')
-          .select('rating, ulasan, created_at')
-          .eq('seller_id', sellerId)
-          .order('created_at', ascending: false),
+      future: _reviewsFuture,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return const Text(
@@ -257,94 +424,113 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         final average = ratings.reduce((a, b) => a + b) / ratings.length;
 
         return InkWell(
+          borderRadius: BorderRadius.circular(8),
           onTap: () {
-            showModalBottomSheet(
-              context: context,
-              isScrollControlled: true,
-              builder: (context) {
-                return SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: SizedBox(
-                      height: MediaQuery.of(context).size.height * 0.65,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Rating dan Ulasan',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            '${average.toStringAsFixed(1)} dari 5 '
-                            '(${ratings.length} rating)',
-                          ),
-                          const Divider(height: 24),
-                          Expanded(
-                            child: ListView.builder(
-                              itemCount: reviews.length,
-                              itemBuilder: (context, index) {
-                                final review = reviews[index];
+            _showReviews(reviews, average, ratings.length);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                const Icon(Icons.star_rounded, color: Colors.amber, size: 17),
+                const SizedBox(width: 4),
+                Text(
+                  '${average.toStringAsFixed(1)} (${ratings.length})',
+                  style: const TextStyle(fontSize: 11, color: Colors.black54),
+                ),
+                const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
-                                final rating =
-                                    int.tryParse(
-                                      review['rating']?.toString() ?? '',
-                                    ) ??
-                                    0;
-
-                                final comment =
-                                    review['ulasan']?.toString() ?? '';
-
-                                return ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: const Icon(
-                                    Icons.person_outline,
-                                    color: Colors.grey,
-                                  ),
-                                  title: Row(
-                                    children: List.generate(
-                                      5,
-                                      (i) => Icon(
-                                        i < rating
-                                            ? Icons.star
-                                            : Icons.star_border,
-                                        size: 17,
-                                        color: Colors.amber,
-                                      ),
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    comment.isEmpty
-                                        ? 'Tanpa komentar'
-                                        : comment,
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
+  void _showReviews(
+    List<Map<String, dynamic>> reviews,
+    double average,
+    int total,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: SizedBox(
+              height: MediaQuery.of(context).size.height * 0.65,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Rating dan Ulasan',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.star_rounded,
+                        color: Colors.amber,
+                        size: 24,
                       ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${average.toStringAsFixed(1)} dari 5 ($total rating)',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: reviews.length,
+                      itemBuilder: (context, index) {
+                        final review = reviews[index];
+
+                        final rating =
+                            int.tryParse(review['rating']?.toString() ?? '') ??
+                            0;
+
+                        final comment = review['ulasan']?.toString() ?? '';
+
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFE5F1E9),
+                            child: Icon(
+                              Icons.person_outline,
+                              color: primaryColor,
+                            ),
+                          ),
+                          title: Row(
+                            children: List.generate(
+                              5,
+                              (i) => Icon(
+                                i < rating
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline_rounded,
+                                size: 17,
+                                color: Colors.amber,
+                              ),
+                            ),
+                          ),
+                          subtitle: Text(
+                            comment.isEmpty ? 'Tanpa komentar' : comment,
+                          ),
+                        );
+                      },
                     ),
                   ),
-                );
-              },
-            );
-          },
-          child: Row(
-            children: [
-              const Icon(Icons.star, color: Colors.amber, size: 16),
-              const SizedBox(width: 4),
-              Text(
-                '${average.toStringAsFixed(1)} '
-                '(${ratings.length})',
-                style: const TextStyle(fontSize: 11, color: Colors.black54),
+                ],
               ),
-              const SizedBox(width: 3),
-              const Icon(Icons.chevron_right, size: 15, color: Colors.grey),
-            ],
+            ),
           ),
         );
       },
@@ -356,74 +542,50 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   // =========================================================
 
   Widget _buildSellerSection() {
-    final sellerId = widget.product['seller_id'] ?? '';
-
-    if (sellerId.isEmpty) {
+    if (_sellerId.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    return FutureBuilder<dynamic>(
-      future: supabase.rpc(
-        'get_public_seller_profile',
-        params: {'p_seller_id': sellerId},
-      ),
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _sellerFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Padding(
-            padding: EdgeInsets.all(16),
+            padding: EdgeInsets.all(20),
             child: Center(
-              child: SizedBox(
-                height: 22,
-                width: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: primaryColor,
               ),
             ),
           );
         }
 
         if (snapshot.hasError) {
-          return Container(
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.red.shade50,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              'Gagal memuat profil penjual: ${snapshot.error}',
-              style: const TextStyle(color: Colors.red),
-            ),
-          );
+          return _sellerErrorCard('Gagal memuat informasi toko.');
         }
 
-        final rawData = snapshot.data;
+        final seller = snapshot.data ?? {};
 
-        if (rawData == null || rawData is! List || rawData.isEmpty) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('Data profil penjual tidak ditemukan.'),
-          );
-        }
+        final namaPenjual = _firstNotEmpty([
+          seller['nama_toko'],
+        ], fallback: 'Penjual UMKM');
 
-        final seller = Map<String, dynamic>.from(rawData.first as Map);
-
-        final namaPenjual = seller['nama']?.toString().trim().isNotEmpty == true
-            ? seller['nama'].toString()
-            : 'Penjual UMKM';
-
-        final fotoProfil = seller['foto_profil']?.toString() ?? '';
+        final fotoProfil = seller['foto_toko']?.toString() ?? '';
 
         final alamatPenjual = seller['alamat']?.toString() ?? '';
 
-        final nomorHp = seller['no_handphone']?.toString() ?? '';
+        final nomorHp = seller['nomor_telepon']?.toString() ?? '';
+
+        final description = seller['deskripsi_toko']?.toString() ?? '';
 
         return Container(
           margin: const EdgeInsets.symmetric(vertical: 12),
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade200),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: const Color(0xFFE8ECE9)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -437,7 +599,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Penjual',
+                          'Toko',
                           style: TextStyle(color: Colors.black54, fontSize: 12),
                         ),
                         const SizedBox(height: 4),
@@ -448,11 +610,12 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
+                            color: Color(0xFF26332B),
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Penjual terverifikasi',
+                          'Penjual UMKM',
                           style: TextStyle(fontSize: 11, color: primaryColor),
                         ),
                       ],
@@ -461,123 +624,62 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                   IconButton(
                     tooltip: 'Chat penjual',
                     onPressed: () {
-                      // Mengambil informasi produk yang sedang dibuka
-                      final namaProduk =
-                          widget.product['nama_produk'] ??
-                          widget.product['name'] ??
-                          'Produk UMKM';
-
-                      final fotoProduk =
-                          widget.product['foto_url'] ??
-                          widget.product['image'] ??
-                          '';
-
-                      final hargaProduk = _priceToInt(
-                        widget.product['harga'] ??
-                            widget.product['price'] ??
-                            '0',
-                      );
-
-                      final deskripsiProduk =
-                          widget.product['deskripsi'] ??
-                          widget.product['description'] ??
-                          '';
-
-                      final variants = _getVariants();
-
-                      final selectedVariant =
-                          variants.isNotEmpty &&
-                              _selectedVariantIndex < variants.length
-                          ? variants[_selectedVariantIndex]
-                          : '';
-
-                      // Data produk diteruskan ke halaman chat
-                      final Map<String, String> chatProduct = {
-                        ...widget.product,
-                        'id': widget.product['id'] ?? '',
-                        'product_id': widget.product['id'] ?? '',
-                        'nama_produk': namaProduk,
-                        'foto_url': fotoProduk,
-                        'harga': hargaProduk.toString(),
-                        'deskripsi': deskripsiProduk,
-                        'varian': selectedVariant,
-                      };
-
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ChatPenjualScreen(
-                            sellerId: sellerId,
-                            namaPenjual: namaPenjual,
-                            product: chatProduct,
-                          ),
-                        ),
-                      );
+                      _openSellerChat(namaPenjual);
                     },
-                    icon: Icon(Icons.chat_outlined, color: primaryColor),
+                    icon: const Icon(Icons.chat_outlined, color: primaryColor),
                   ),
                 ],
               ),
+
+              if (description.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  description,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.black54,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+
               if (alamatPenjual.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.location_on_outlined,
-                      size: 17,
-                      color: primaryColor,
-                    ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        alamatPenjual,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black54,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                const SizedBox(height: 12),
+                _sellerInfoRow(Icons.location_on_outlined, alamatPenjual),
               ],
+
               if (nomorHp.isNotEmpty) ...[
-                const SizedBox(height: 7),
-                Row(
-                  children: [
-                    Icon(Icons.phone_outlined, size: 17, color: primaryColor),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        nomorHp,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.black54,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                const SizedBox(height: 8),
+                _sellerInfoRow(Icons.phone_outlined, nomorHp),
               ],
-              const SizedBox(height: 10),
-              _buildStoreStatus(sellerId),
+
+              const Divider(height: 22),
+
+              _buildStoreStatus(),
+
               const SizedBox(height: 8),
-              _buildSellerRating(sellerId),
-              const SizedBox(height: 12),
+
+              _buildSellerRating(),
+
+              const SizedBox(height: 13),
+
               SizedBox(
                 width: double.infinity,
+                height: 43,
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: primaryColor,
-                    side: BorderSide(color: primaryColor),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    side: const BorderSide(color: primaryColor),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   onPressed: () {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => TokoPenjualScreen(
-                          sellerId: sellerId,
+                          sellerId: _sellerId,
                           namaPenjual: namaPenjual,
                         ),
                       ),
@@ -593,8 +695,94 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
     );
   }
 
+  Widget _sellerInfoRow(IconData icon, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(width: 2),
+        Icon(icon, size: 17, color: primaryColor),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 12,
+              color: Colors.black54,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sellerErrorCard(String message) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        message,
+        style: const TextStyle(color: Colors.black54, fontSize: 12),
+      ),
+    );
+  }
+
   // =========================================================
-  // MENYIAPKAN DATA PRODUK
+  // CHAT PENJUAL
+  // =========================================================
+
+  void _openSellerChat(String namaPenjual) {
+    final namaProduk =
+        widget.product['nama_produk'] ??
+        widget.product['name'] ??
+        'Produk UMKM';
+
+    final fotoProduk =
+        widget.product['foto_url'] ?? widget.product['image'] ?? '';
+
+    final hargaProduk = _priceToInt(
+      widget.product['harga'] ?? widget.product['price'] ?? '0',
+    );
+
+    final deskripsiProduk =
+        widget.product['deskripsi'] ?? widget.product['description'] ?? '';
+
+    final variants = _getVariants();
+
+    final selectedVariant =
+        variants.isNotEmpty && _selectedVariantIndex < variants.length
+        ? variants[_selectedVariantIndex]
+        : '';
+
+    final Map<String, String> chatProduct = {
+      ...widget.product,
+      'id': widget.product['id'] ?? '',
+      'product_id': widget.product['id'] ?? '',
+      'nama_produk': namaProduk,
+      'foto_url': fotoProduk,
+      'harga': hargaProduk.toString(),
+      'deskripsi': deskripsiProduk,
+      'varian': selectedVariant,
+    };
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatPenjualScreen(
+          sellerId: _sellerId,
+          namaPenjual: namaPenjual,
+          product: chatProduct,
+        ),
+      ),
+    );
+  }
+
+  // =========================================================
+  // DATA PRODUK UNTUK PESANAN
   // =========================================================
 
   Map<String, dynamic> _buildOrderProduct({
@@ -611,7 +799,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
       ...widget.product,
       'id': productId,
       'product_id': productId,
-      'seller_id': widget.product['seller_id'] ?? '',
+      'seller_id': _sellerId,
       'name': name,
       'nama_produk': name,
       'price': price,
@@ -631,7 +819,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // VALIDASI SEBELUM MEMBELI
+  // VALIDASI PEMBELIAN
   // =========================================================
 
   bool _validatePurchase(int stock) {
@@ -669,7 +857,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // MASUKKAN KE KERANJANG
+  // TAMBAH KE KERANJANG
   // =========================================================
 
   Future<void> _addToCart({
@@ -680,6 +868,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
     required int stock,
   }) async {
     if (_isAddingToCart || _isBuyingNow) return;
+
     if (!_validatePurchase(stock)) return;
 
     setState(() => _isAddingToCart = true);
@@ -734,6 +923,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
     required int stock,
   }) async {
     if (_isAddingToCart || _isBuyingNow) return;
+
     if (!_validatePurchase(stock)) return;
 
     setState(() => _isBuyingNow = true);
@@ -771,7 +961,36 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   }
 
   // =========================================================
-  // TAMPILAN DETAIL PRODUK
+  // TOMBOL JUMLAH
+  // =========================================================
+
+  Widget _quantityButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    bool disabled = false,
+  }) {
+    return InkWell(
+      onTap: disabled ? null : onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        width: 39,
+        height: 39,
+        decoration: BoxDecoration(
+          color: disabled ? const Color(0xFFF1F3F1) : Colors.white,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: Colors.grey.shade300),
+        ),
+        child: Icon(
+          icon,
+          color: disabled ? Colors.grey : primaryColor,
+          size: 20,
+        ),
+      ),
+    );
+  }
+
+  // =========================================================
+  // TAMPILAN UTAMA
   // =========================================================
 
   @override
@@ -791,8 +1010,6 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
       widget.product['harga'] ?? widget.product['price'] ?? '0',
     );
 
-    final String price = _formatRupiah(priceValue);
-
     final List<String> variants = _getVariants();
 
     final int stock = int.tryParse(widget.product['stok'] ?? '0') ?? 0;
@@ -806,15 +1023,23 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
 
     return Scaffold(
       backgroundColor: backgroundColor,
+
+      // =====================================================
+      // APP BAR
+      // =====================================================
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.black),
+        centerTitle: true,
+        iconTheme: const IconThemeData(color: Color(0xFF26332B)),
         title: const Text(
           'Detail Produk',
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            color: Color(0xFF26332B),
+            fontWeight: FontWeight.w600,
+            fontSize: 17,
+          ),
         ),
-        centerTitle: true,
         actions: [
           IconButton(
             tooltip: 'Favorit',
@@ -825,182 +1050,305 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
             },
             icon: Icon(
               _isFavorite ? Icons.favorite : Icons.favorite_border,
-              color: _isFavorite ? Colors.red : Colors.black,
+              color: _isFavorite ? Colors.red : Colors.black54,
             ),
           ),
         ],
       ),
 
+      // =====================================================
+      // KONTEN DETAIL PRODUK
+      // =====================================================
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // GAMBAR PRODUK
+            // FOTO PRODUK
             Container(
-              height: 260,
               width: double.infinity,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE8ECE9)),
+              ),
               clipBehavior: Clip.antiAlias,
+              child: AspectRatio(
+                aspectRatio: 1 / 1,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: _buildProductImage(imagePath),
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 17),
+
+            // NAMA DAN HARGA
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: _buildProductImage(imagePath),
-            ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF26332B),
+                      height: 1.35,
+                    ),
+                  ),
 
-            const SizedBox(height: 18),
+                  const SizedBox(height: 9),
 
-            // NAMA PRODUK
-            Text(
-              name,
-              style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600),
-            ),
+                  Text(
+                    _formatRupiah(priceValue),
+                    style: const TextStyle(
+                      fontSize: 23,
+                      fontWeight: FontWeight.w700,
+                      color: primaryColor,
+                    ),
+                  ),
 
-            const SizedBox(height: 8),
+                  const SizedBox(height: 12),
 
-            // HARGA
-            Text(
-              price,
-              style: TextStyle(
-                fontSize: 23,
-                color: primaryColor,
-                fontWeight: FontWeight.bold,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: canBuy
+                          ? const Color(0xFFEAF6EE)
+                          : const Color(0xFFFFEEEE),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          canBuy
+                              ? Icons.inventory_2_outlined
+                              : Icons.info_outline,
+                          size: 16,
+                          color: canBuy ? primaryColor : Colors.red,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          canBuy
+                              ? 'Stok tersedia: $stock'
+                              : 'Stok produk habis',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: canBuy ? primaryColor : Colors.red,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
 
-            const SizedBox(height: 8),
+            const SizedBox(height: 13),
 
-            // STOK
-            Row(
-              children: [
-                Icon(
-                  canBuy ? Icons.inventory_2_outlined : Icons.info_outline,
-                  size: 17,
-                  color: canBuy ? primaryColor : Colors.red,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  canBuy ? 'Stok: $stock' : 'Stok habis',
-                  style: TextStyle(
-                    color: canBuy ? Colors.black54 : Colors.red,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 10),
-
-            // PROFIL PENJUAL
+            // PROFIL TOKO
             _buildSellerSection(),
 
-            const SizedBox(height: 12),
+            const SizedBox(height: 5),
 
-            // DESKRIPSI
-            const Text(
-              'Deskripsi Produk',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
+            // DESKRIPSI PRODUK
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.description_outlined,
+                        color: primaryColor,
+                        size: 20,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Deskripsi Produk',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
 
-            const SizedBox(height: 8),
+                  const SizedBox(height: 12),
 
-            Text(
-              description.isNotEmpty
-                  ? description
-                  : 'Belum ada deskripsi produk.',
-              style: const TextStyle(
-                color: Colors.black54,
-                height: 1.5,
-                fontSize: 14,
+                  Text(
+                    description.isNotEmpty
+                        ? description
+                        : 'Belum ada deskripsi produk.',
+                    style: const TextStyle(
+                      color: Color(0xFF626D66),
+                      height: 1.6,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
               ),
             ),
 
-            // VARIAN
+            // VARIAN PRODUK
             if (variants.isNotEmpty) ...[
-              const SizedBox(height: 22),
-              const Text(
-                'Pilih Varian',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: List.generate(variants.length, (index) {
-                  final selected = _selectedVariantIndex == index;
+              const SizedBox(height: 13),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Pilih Varian',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
 
-                  return ChoiceChip(
-                    label: Text(variants[index]),
-                    selected: selected,
-                    selectedColor: primaryColor.withValues(alpha: 0.15),
-                    onSelected: (value) {
-                      if (!value) return;
+                    const SizedBox(height: 12),
 
-                      setState(() {
-                        _selectedVariantIndex = index;
-                      });
-                    },
-                  );
-                }),
+                    Wrap(
+                      spacing: 9,
+                      runSpacing: 9,
+                      children: List.generate(variants.length, (index) {
+                        final selected = _selectedVariantIndex == index;
+
+                        return ChoiceChip(
+                          label: Text(variants[index]),
+                          selected: selected,
+                          selectedColor: primaryColor.withValues(alpha: 0.15),
+                          backgroundColor: Colors.white,
+                          side: BorderSide(
+                            color: selected
+                                ? primaryColor
+                                : Colors.grey.shade300,
+                          ),
+                          labelStyle: TextStyle(
+                            color: selected ? primaryColor : Colors.black87,
+                            fontWeight: selected
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                          ),
+                          onSelected: (value) {
+                            if (!value) return;
+
+                            setState(() {
+                              _selectedVariantIndex = index;
+                            });
+                          },
+                        );
+                      }),
+                    ),
+                  ],
+                ),
               ),
             ],
 
             // JUMLAH PRODUK
-            const SizedBox(height: 22),
-            const Text(
-              'Jumlah Produk',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-
-            const SizedBox(height: 10),
-
-            Row(
-              children: [
-                _quantityButton(
-                  icon: Icons.remove,
-                  onTap: () {
-                    if (_quantity > 1) {
-                      setState(() => _quantity--);
-                    }
-                  },
-                ),
-                Container(
-                  width: 55,
-                  alignment: Alignment.center,
-                  child: Text(
-                    '$_quantity',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                _quantityButton(
-                  icon: Icons.add,
-                  onTap: () {
-                    if (_quantity < stock) {
-                      setState(() => _quantity++);
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Jumlah sudah mencapai stok tersedia.'),
-                        ),
-                      );
-                    }
-                  },
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 20),
-
-            // SUBTOTAL
+            const SizedBox(height: 13),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Jumlah Produk',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  Row(
+                    children: [
+                      _quantityButton(
+                        icon: Icons.remove,
+                        disabled: _quantity <= 1,
+                        onTap: () {
+                          if (_quantity > 1) {
+                            setState(() {
+                              _quantity--;
+                            });
+                          }
+                        },
+                      ),
+
+                      Container(
+                        width: 55,
+                        alignment: Alignment.center,
+                        child: Text(
+                          '$_quantity',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+
+                      _quantityButton(
+                        icon: Icons.add,
+                        disabled: !canBuy || _quantity >= stock,
+                        onTap: () {
+                          if (_quantity < stock) {
+                            setState(() {
+                              _quantity++;
+                            });
+                          }
+                        },
+                      ),
+
+                      const Spacer(),
+
+                      Text(
+                        'Stok: $stock',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            // SUBTOTAL
+            const SizedBox(height: 13),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1011,9 +1359,9 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                   ),
                   Text(
                     _formatRupiah(priceValue * _quantity),
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
                       color: primaryColor,
                     ),
                   ),
@@ -1021,7 +1369,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
               ),
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 15),
           ],
         ),
       ),
@@ -1030,7 +1378,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
       // TOMBOL KERANJANG DAN BELI SEKARANG
       // =====================================================
       bottomNavigationBar: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
         decoration: const BoxDecoration(
           color: Colors.white,
           boxShadow: [
@@ -1044,7 +1392,6 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         child: SafeArea(
           child: Row(
             children: [
-              // TOMBOL KERANJANG
               Expanded(
                 child: SizedBox(
                   height: 48,
@@ -1062,7 +1409,7 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
                         : null,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: primaryColor,
-                      side: BorderSide(color: primaryColor),
+                      side: const BorderSide(color: primaryColor),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
@@ -1084,7 +1431,6 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
 
               const SizedBox(width: 10),
 
-              // TOMBOL BELI SEKARANG
               Expanded(
                 child: SizedBox(
                   height: 48,
@@ -1130,30 +1476,6 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  // =========================================================
-  // TOMBOL JUMLAH
-  // =========================================================
-
-  Widget _quantityButton({
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.grey.shade300),
-        ),
-        child: Icon(icon, color: primaryColor, size: 20),
       ),
     );
   }

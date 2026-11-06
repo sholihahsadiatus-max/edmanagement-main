@@ -19,9 +19,7 @@ class ChatPenjualScreen extends StatefulWidget {
 
 class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   final supabase = Supabase.instance.client;
-
   final TextEditingController _messageController = TextEditingController();
-
   final ScrollController _scrollController = ScrollController();
 
   String? chatId;
@@ -30,9 +28,9 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   bool loading = true;
   bool _isSending = false;
 
-  // ==========================================
+  // =====================================================
   // DATA PRODUK
-  // ==========================================
+  // =====================================================
 
   String get namaProduk {
     return widget.product['nama_produk'] ??
@@ -59,7 +57,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   }
 
   String get productId {
-    return widget.product['product_id'] ?? widget.product['id'] ?? '';
+    return (widget.product['product_id'] ?? widget.product['id'] ?? '').trim();
   }
 
   String _formatHarga(int harga) {
@@ -69,9 +67,23 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     );
   }
 
-  // ==========================================
+  // =====================================================
+  // CARI ROOM BERDASARKAN PEMBELI DAN PENJUAL
+  // SATU PEMBELI + SATU PENJUAL = SATU ROOM
+  // =====================================================
+
+  Future<Map<String, dynamic>?> _cariChat(String buyerId) async {
+    return await supabase
+        .from('chats')
+        .select('id')
+        .eq('buyer_id', buyerId)
+        .eq('seller_id', widget.sellerId)
+        .maybeSingle();
+  }
+
+  // =====================================================
   // INIT CHAT
-  // ==========================================
+  // =====================================================
 
   @override
   void initState() {
@@ -91,65 +103,50 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
         throw Exception('ID penjual tidak ditemukan.');
       }
 
+      if (productId.isEmpty) {
+        throw Exception('ID produk tidak ditemukan.');
+      }
+
       if (user.id == widget.sellerId) {
-        throw Exception('Kamu tidak dapat mengirim pesan ke toko sendiri.');
+        throw Exception('Kamu tidak dapat chat toko sendiri.');
       }
 
-      if (productId.trim().isEmpty) {
-        throw Exception(
-          'ID produk tidak ditemukan. Silakan buka ulang detail produk.',
-        );
-      }
-
-      // Cari percakapan berdasarkan pembeli, penjual, dan produk.
-      final existing = await supabase
-          .from('chats')
-          .select('id')
-          .eq('buyer_id', user.id)
-          .eq('seller_id', widget.sellerId)
-          .eq('product_id', productId)
-          .maybeSingle();
+      // Cari room berdasarkan buyer_id dan seller_id saja.
+      final existingChat = await _cariChat(user.id);
 
       String idChat;
 
-      if (existing != null) {
-        idChat = existing['id'].toString();
+      if (existingChat != null) {
+        idChat = existingChat['id'].toString();
       } else {
         try {
-          final created = await supabase
+          // Room baru tidak lagi menyimpan satu product_id.
+          final newChat = await supabase
               .from('chats')
-              .insert({
-                'buyer_id': user.id,
-                'seller_id': widget.sellerId,
-                'product_id': productId,
-                'product_name': namaProduk,
-                'product_image': fotoProduk,
-                'product_price': hargaProduk,
-                'product_variant': varianProduk,
-                'product_description': deskripsiProduk,
-              })
+              .insert({'buyer_id': user.id, 'seller_id': widget.sellerId})
               .select('id')
               .single();
 
-          idChat = created['id'].toString();
-        } catch (insertError) {
-          // Jika percakapan sudah dibuat oleh proses lain,
-          // coba ambil percakapan yang sama.
-          final retry = await supabase
-              .from('chats')
-              .select('id')
-              .eq('buyer_id', user.id)
-              .eq('seller_id', widget.sellerId)
-              .eq('product_id', productId)
-              .maybeSingle();
+          idChat = newChat['id'].toString();
+        } on PostgrestException catch (e) {
+          // Jika dua proses membuat room bersamaan,
+          // ambil room yang sudah berhasil dibuat.
+          if (e.code == '23505') {
+            final duplicateChat = await _cariChat(user.id);
 
-          if (retry == null) {
+            if (duplicateChat != null) {
+              idChat = duplicateChat['id'].toString();
+            } else {
+              rethrow;
+            }
+          } else {
             rethrow;
           }
-
-          idChat = retry['id'].toString();
         }
       }
+
+      // Pastikan konteks produk tersedia dalam room.
+      await _simpanKonteksProduk(idChat: idChat, buyerId: user.id);
 
       if (!mounted) return;
 
@@ -164,15 +161,52 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
       if (!mounted) return;
 
       setState(() {
-        loading = false;
         errorMessage = e.toString();
+        loading = false;
       });
     }
   }
 
-  // ==========================================
+  // =====================================================
+  // SIMPAN KONTEKS PRODUK KE MESSAGES
+  // =====================================================
+
+  Future<void> _simpanKonteksProduk({
+    required String idChat,
+    required String buyerId,
+  }) async {
+    // Periksa apakah produk ini sudah pernah diperkenalkan
+    // dalam percakapan yang sama.
+    final konteksAda = await supabase
+        .from('messages')
+        .select('id')
+        .eq('chat_id', idChat)
+        .eq('product_id', productId)
+        .limit(1)
+        .maybeSingle();
+
+    // Jangan membuat kartu produk yang sama berulang kali
+    // setiap kali pembeli membuka halaman chat.
+    if (konteksAda != null) {
+      return;
+    }
+
+    await supabase.from('messages').insert({
+      'chat_id': idChat,
+      'sender_id': buyerId,
+      'message': 'Saya ingin bertanya tentang produk ini.',
+      'product_id': productId,
+      'product_name': namaProduk,
+      'product_image': fotoProduk,
+      'product_price': hargaProduk,
+      'product_variant': varianProduk,
+      'product_description': deskripsiProduk,
+    });
+  }
+
+  // =====================================================
   // KIRIM PESAN
-  // ==========================================
+  // =====================================================
 
   Future<void> _kirimPesan() async {
     final pesan = _messageController.text.trim();
@@ -217,83 +251,133 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     }
   }
 
-  // ==========================================
-  // SCROLL KE PESAN TERAKHIR
-  // ==========================================
+  // =====================================================
+  // SCROLL KE BAWAH
+  // =====================================================
 
   void _scrollKeBawah() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
+      if (!mounted || !_scrollController.hasClients) return;
+
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
     });
   }
 
-  // ==========================================
-  // FORMAT WAKTU
-  // ==========================================
+  // =====================================================
+  // PARSE TANGGAL
+  // =====================================================
+
+  DateTime? _parseTanggal(dynamic waktu) {
+    if (waktu == null) return null;
+
+    return DateTime.tryParse(waktu.toString())?.toLocal();
+  }
+
+  // =====================================================
+  // FORMAT JAM
+  // =====================================================
 
   String _formatWaktu(dynamic waktu) {
-    if (waktu == null) return '';
-
-    final date = DateTime.tryParse(waktu.toString());
+    final date = _parseTanggal(waktu);
 
     if (date == null) return '';
 
-    final local = date.toLocal();
-
-    final jam = local.hour.toString().padLeft(2, '0');
-    final menit = local.minute.toString().padLeft(2, '0');
+    final jam = date.hour.toString().padLeft(2, '0');
+    final menit = date.minute.toString().padLeft(2, '0');
 
     return '$jam:$menit';
   }
 
-  // ==========================================
-  // GAMBAR PRODUK
-  // ==========================================
+  // =====================================================
+  // FORMAT TANGGAL
+  // =====================================================
 
-  Widget _buildGambarProduk() {
-    if (fotoProduk.isEmpty) {
-      return _gambarPengganti();
+  String _formatTanggal(DateTime tanggal) {
+    const namaHari = [
+      'Senin',
+      'Selasa',
+      'Rabu',
+      'Kamis',
+      'Jumat',
+      'Sabtu',
+      'Minggu',
+    ];
+
+    const namaBulan = [
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+
+    final sekarang = DateTime.now();
+
+    final hariIni = DateTime(sekarang.year, sekarang.month, sekarang.day);
+
+    final hariPesan = DateTime(tanggal.year, tanggal.month, tanggal.day);
+
+    final selisih = hariIni.difference(hariPesan).inDays;
+
+    if (selisih == 0) return 'Hari ini';
+    if (selisih == 1) return 'Kemarin';
+
+    if (tanggal.year == sekarang.year) {
+      return '${namaHari[tanggal.weekday - 1]}, '
+          '${tanggal.day} ${namaBulan[tanggal.month - 1]}';
     }
 
-    if (fotoProduk.startsWith('http://') || fotoProduk.startsWith('https://')) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Image.network(
-          fotoProduk,
-          width: 85,
-          height: 85,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) {
-            return _gambarPengganti();
-          },
+    return '${namaHari[tanggal.weekday - 1]}, '
+        '${tanggal.day} ${namaBulan[tanggal.month - 1]} '
+        '${tanggal.year}';
+  }
+
+  // =====================================================
+  // PEMISAH TANGGAL
+  // =====================================================
+
+  Widget _buildPemisahTanggal(DateTime tanggal) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFFE8EFEB),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            _formatTanggal(tanggal),
+            style: const TextStyle(
+              fontSize: 11,
+              color: Color(0xFF52645A),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
-      );
-    }
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: Image.asset(
-        fotoProduk,
-        width: 85,
-        height: 85,
-        fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          return _gambarPengganti();
-        },
       ),
     );
   }
 
-  Widget _gambarPengganti() {
+  // =====================================================
+  // GAMBAR PRODUK
+  // =====================================================
+
+  Widget _gambarPengganti({double width = 85, double height = 85}) {
     return Container(
-      width: 85,
-      height: 85,
+      width: width,
+      height: height,
       decoration: BoxDecoration(
         color: Colors.grey.shade200,
         borderRadius: BorderRadius.circular(10),
@@ -306,66 +390,117 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     );
   }
 
-  // ==========================================
-  // KARTU INFORMASI PRODUK
-  // ==========================================
+  Widget _buildGambarProduk(
+    String foto, {
+    double width = 85,
+    double height = 85,
+  }) {
+    if (foto.isEmpty) {
+      return _gambarPengganti(width: width, height: height);
+    }
 
-  Widget _buildInfoProduk() {
+    if (foto.startsWith('http://') || foto.startsWith('https://')) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.network(
+          foto,
+          width: width,
+          height: height,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) {
+            return _gambarPengganti(width: width, height: height);
+          },
+        ),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Image.asset(
+        foto,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          return _gambarPengganti(width: width, height: height);
+        },
+      ),
+    );
+  }
+
+  // =====================================================
+  // KARTU PRODUK DALAM RIWAYAT PESAN
+  // =====================================================
+
+  Widget _buildKartuProduk(Map<String, dynamic> message) {
+    final nama = message['product_name']?.toString() ?? 'Produk UMKM';
+
+    final foto = message['product_image']?.toString() ?? '';
+
+    final deskripsi = message['product_description']?.toString() ?? '';
+
+    final varian = message['product_variant']?.toString() ?? '';
+
+    final hargaValue = message['product_price'];
+
+    final harga = hargaValue == null
+        ? 0
+        : (hargaValue is num
+              ? hargaValue.toInt()
+              : int.tryParse(hargaValue.toString()) ?? 0);
+
     return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.all(12),
-      padding: const EdgeInsets.all(12),
+      width: 290,
+      margin: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: const Color(0xFFF5F7F6),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade300),
+        border: Border.all(color: const Color(0xFFDCE7E0)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildGambarProduk(),
-          const SizedBox(width: 12),
+          _buildGambarProduk(foto, width: 75, height: 75),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
                   'Produk yang ditanyakan',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                  style: TextStyle(fontSize: 10, color: Colors.grey),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  namaProduk,
+                  nama,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 14,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  'Rp${_formatHarga(hargaProduk)}',
+                  'Rp${_formatHarga(harga)}',
                   style: const TextStyle(
-                    fontSize: 14,
+                    fontSize: 13,
                     color: Color(0xFF006B42),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (varianProduk.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Varian: $varianProduk',
-                    style: const TextStyle(fontSize: 12),
-                  ),
+                if (varian.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text('Varian: $varian', style: const TextStyle(fontSize: 11)),
                 ],
-                if (deskripsiProduk.isNotEmpty) ...[
-                  const SizedBox(height: 4),
+                if (deskripsi.isNotEmpty) ...[
+                  const SizedBox(height: 3),
                   Text(
-                    deskripsiProduk,
+                    deskripsi,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Colors.black54),
+                    style: const TextStyle(fontSize: 11, color: Colors.black54),
                   ),
                 ],
               ],
@@ -376,9 +511,9 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     );
   }
 
-  // ==========================================
+  // =====================================================
   // BUBBLE PESAN
-  // ==========================================
+  // =====================================================
 
   Widget _buildPesan(Map<String, dynamic> message) {
     final user = supabase.auth.currentUser;
@@ -389,46 +524,73 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
 
     final waktu = _formatWaktu(message['created_at']);
 
+    final productIdMessage = message['product_id']?.toString() ?? '';
+
+    final productNameMessage = message['product_name']?.toString() ?? '';
+
+    final memilikiKonteksProduk =
+        productIdMessage.isNotEmpty || productNameMessage.isNotEmpty;
+
+    final warnaBubble = isMe ? const Color(0xFF006B42) : Colors.grey.shade200;
+
+    final warnaTeks = isMe ? Colors.white : Colors.black87;
+
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 280),
+        constraints: const BoxConstraints(maxWidth: 310),
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-        decoration: BoxDecoration(
-          color: isMe ? const Color(0xFF006B42) : Colors.grey.shade200,
-          borderRadius: BorderRadius.circular(12),
-        ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: isMe
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                isiPesan,
-                style: TextStyle(
-                  color: isMe ? Colors.white : Colors.black87,
-                  fontSize: 14,
+            // Kartu produk hanya muncul jika pesan
+            // memiliki informasi produk.
+            if (memilikiKonteksProduk) _buildKartuProduk(message),
+
+            // Bubble isi pesan.
+            if (isiPesan.isNotEmpty)
+              Container(
+                constraints: const BoxConstraints(maxWidth: 280),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: warnaBubble,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        isiPesan,
+                        style: TextStyle(color: warnaTeks, fontSize: 14),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      waktu,
+                      style: TextStyle(
+                        color: isMe ? Colors.white70 : Colors.black54,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              waktu,
-              style: TextStyle(
-                color: isMe ? Colors.white70 : Colors.black54,
-                fontSize: 10,
-              ),
-            ),
           ],
         ),
       ),
     );
   }
 
-  // ==========================================
+  // =====================================================
   // INPUT PESAN
-  // ==========================================
+  // =====================================================
 
   Widget _buildInputPesan() {
     return Container(
@@ -444,6 +606,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
               controller: _messageController,
               minLines: 1,
               maxLines: 4,
+              textInputAction: TextInputAction.newline,
               decoration: InputDecoration(
                 hintText: 'Tulis pesan...',
                 filled: true,
@@ -457,6 +620,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                   borderSide: BorderSide.none,
                 ),
               ),
+              onSubmitted: (_) => _kirimPesan(),
             ),
           ),
           const SizedBox(width: 8),
@@ -478,9 +642,9 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     );
   }
 
-  // ==========================================
-  // BUILD
-  // ==========================================
+  // =====================================================
+  // DISPOSE
+  // =====================================================
 
   @override
   void dispose() {
@@ -488,6 +652,10 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     _scrollController.dispose();
     super.dispose();
   }
+
+  // =====================================================
+  // BUILD
+  // =====================================================
 
   @override
   Widget build(BuildContext context) {
@@ -535,6 +703,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                           loading = true;
                           errorMessage = null;
                         });
+
                         _initChat();
                       },
                       style: ElevatedButton.styleFrom(
@@ -549,7 +718,6 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
             )
           : Column(
               children: [
-                _buildInfoProduk(),
                 Expanded(
                   child: StreamBuilder<List<Map<String, dynamic>>>(
                     stream: supabase
@@ -561,7 +729,8 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                       if (snapshot.hasError) {
                         return Center(
                           child: Text(
-                            'Gagal memuat pesan:\n${snapshot.error}',
+                            'Gagal memuat pesan:\n'
+                            '${snapshot.error}',
                             textAlign: TextAlign.center,
                           ),
                         );
@@ -580,7 +749,8 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                       if (messages.isEmpty) {
                         return const Center(
                           child: Text(
-                            'Belum ada pesan.\nMulai percakapan dengan penjual.',
+                            'Belum ada pesan.\n'
+                            'Mulai percakapan dengan penjual.',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Colors.grey),
                           ),
@@ -591,13 +761,35 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                         _scrollKeBawah();
                       });
 
-                      return ListView.builder(
+                      final List<Widget> daftarChat = [];
+
+                      DateTime? tanggalSebelumnya;
+
+                      for (final message in messages) {
+                        final tanggal = _parseTanggal(message['created_at']);
+
+                        if (tanggal != null) {
+                          final tanggalPesan = DateTime(
+                            tanggal.year,
+                            tanggal.month,
+                            tanggal.day,
+                          );
+
+                          if (tanggalSebelumnya == null ||
+                              tanggalPesan != tanggalSebelumnya) {
+                            daftarChat.add(_buildPemisahTanggal(tanggal));
+
+                            tanggalSebelumnya = tanggalPesan;
+                          }
+                        }
+
+                        daftarChat.add(_buildPesan(message));
+                      }
+
+                      return ListView(
                         controller: _scrollController,
                         padding: const EdgeInsets.symmetric(vertical: 10),
-                        itemCount: messages.length,
-                        itemBuilder: (context, index) {
-                          return _buildPesan(messages[index]);
-                        },
+                        children: daftarChat,
                       );
                     },
                   ),
