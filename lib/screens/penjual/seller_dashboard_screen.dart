@@ -13,50 +13,60 @@ class SellerDashboardScreen extends StatefulWidget {
 }
 
 class _SellerDashboardScreenState extends State<SellerDashboardScreen> {
+  // WARNA IDENTITAS NAYORA
   static const Color hijau = Color(0xFF006B42);
   static const Color latar = Color(0xFFF5F7F6);
 
+  // INDEX HALAMAN YANG AKTIF
   int _selectedIndex = 0;
 
-  final List<String> _judul = [
-    'Dashboard Penjual',
-    'Kelola Produk',
-    'Pesanan Masuk',
-    'Toko Saya',
-  ];
+  // =====================================================
+  // NAVIGASI ANTAR HALAMAN
+  // =====================================================
 
   void _pindahHalaman(int index) {
+    if (index < 0 || index > 3) return;
+
     setState(() {
       _selectedIndex = index;
     });
   }
 
+  // =====================================================
+  // BUILD HALAMAN UTAMA PENJUAL
+  // =====================================================
+
   @override
   Widget build(BuildContext context) {
-    final halaman = [
+    // DAFTAR HALAMAN PENJUAL
+    final List<Widget> halaman = [
       DashboardPenjualScreen(
         onKelolaProduk: () => _pindahHalaman(1),
         onPesananMasuk: () => _pindahHalaman(2),
       ),
+
       const KelolaProdukScreen(),
+
       const PesananMasukScreen(),
+
       const TokoSayaScreen(),
     ];
 
     return Scaffold(
       backgroundColor: latar,
-      appBar: AppBar(
-        backgroundColor: hijau,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Text(
-          _judul[_selectedIndex],
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
-        ),
-      ),
+
+      // =================================================
+      // BODY HALAMAN
+      // APPBAR DIHILANGKAN AGAR HEADER NAYORA LANGSUNG
+      // TAMPIL TANPA JUDUL DASHBOARD PENJUAL
+      // =================================================
       body: SafeArea(
         child: IndexedStack(index: _selectedIndex, children: halaman),
       ),
+
+      // =================================================
+      // NAVIGASI BAWAH
+      // =================================================
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _pindahHalaman,
@@ -66,25 +76,28 @@ class _SellerDashboardScreenState extends State<SellerDashboardScreen> {
         unselectedItemColor: Colors.grey,
         selectedFontSize: 11,
         unselectedFontSize: 11,
+        showSelectedLabels: true,
+        showUnselectedLabels: true,
+        elevation: 8,
         items: const [
           BottomNavigationBarItem(
-            icon: Icon(Icons.dashboard_outlined),
-            activeIcon: Icon(Icons.dashboard),
-            label: 'Dashboard',
+            icon: Icon(Icons.home_outlined),
+            activeIcon: Icon(Icons.home_rounded),
+            label: 'Home',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.inventory_2_outlined),
-            activeIcon: Icon(Icons.inventory_2),
+            activeIcon: Icon(Icons.inventory_2_rounded),
             label: 'Produk',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.shopping_bag_outlined),
-            activeIcon: Icon(Icons.shopping_bag),
+            icon: Icon(Icons.receipt_long_outlined),
+            activeIcon: Icon(Icons.receipt_long_rounded),
             label: 'Pesanan',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.store_outlined),
-            activeIcon: Icon(Icons.store),
+            icon: Icon(Icons.storefront_outlined),
+            activeIcon: Icon(Icons.storefront_rounded),
             label: 'Toko Saya',
           ),
         ],

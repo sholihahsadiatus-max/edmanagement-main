@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-// Import semua halaman yang akan dituju saat icon diklik
-import 'home_screen.dart'; // Sesuaikan nama file halaman Home Anda
-import 'cart_screen.dart'; // Halaman Keranjang
-import 'akun_screen.dart'; // Halaman Akun/Profil (buat placeholder jika belum ada)
+import 'home_screen.dart';
+import 'cart_screen.dart';
+import 'pesanan_saya_screen.dart';
+import 'akun_screen.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final int initialIndex;
@@ -17,18 +17,20 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late int _selectedIndex;
 
-  // Daftar halaman yang dihubungkan dengan posisi icon (0: Home, 1: Kategori, 2: Keranjang, 3: Akun)
-  final List<Widget> _screens = [
-    const HomeScreen(),
-    const KategoriScreenPlaceholder(), // Ganti dengan widget Kategori Anda
-    const CartScreen(), // Memanggil Halaman Keranjang
-    const AkunScreen(), // Ganti dengan widget Akun Anda
-  ];
+  late final List<Widget> _screens;
 
   @override
   void initState() {
     super.initState();
-    _selectedIndex = widget.initialIndex;
+
+    _selectedIndex = widget.initialIndex.clamp(0, 3);
+
+    _screens = [
+      const HomeScreen(),
+      const CartScreen(),
+      const PesananSayaScreen(),
+      const AkunScreen(),
+    ];
   }
 
   void _onItemTapped(int index) {
@@ -40,11 +42,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // Menampilkan halaman sesuai index yang aktif
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: _screens,
-      ),
+      body: IndexedStack(index: _selectedIndex, children: _screens),
+
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onItemTapped,
@@ -54,6 +53,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         unselectedItemColor: Colors.black54,
         selectedFontSize: 12,
         unselectedFontSize: 12,
+        elevation: 8,
+
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.home_outlined),
@@ -61,14 +62,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             label: 'Home',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.grid_view_outlined),
-            activeIcon: Icon(Icons.grid_view),
-            label: 'Kategori',
-          ),
-          BottomNavigationBarItem(
             icon: Icon(Icons.shopping_cart_outlined),
             activeIcon: Icon(Icons.shopping_cart),
             label: 'Keranjang',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.receipt_long_outlined),
+            activeIcon: Icon(Icons.receipt_long),
+            label: 'Pesanan',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.person_outline),
@@ -77,30 +78,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-// Widget Sementara (Placeholder) untuk Kategori jika belum buat filenya
-class KategoriScreenPlaceholder extends StatelessWidget {
-  const KategoriScreenPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Halaman Kategori')),
-    );
-  }
-}
-
-// Widget Sementara (Placeholder) untuk Akun jika belum buat filenya
-class AkunScreenPlaceholder extends StatelessWidget {
-  const AkunScreenPlaceholder({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(child: Text('Halaman Akun')),
     );
   }
 }

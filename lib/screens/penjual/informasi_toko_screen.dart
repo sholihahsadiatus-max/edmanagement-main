@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:edmanagement/providers/informasi_toko_provider.dart';
+import 'package:edmanagement/screens/penjual/pilih_lokasi_toko_screen.dart';
 
 class InformasiTokoScreen extends StatefulWidget {
   const InformasiTokoScreen({super.key});
@@ -12,6 +13,7 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
   static const Color primaryColor = Color(0xFF006B42);
 
   final InformasiTokoService _tokoService = InformasiTokoService();
+
   final _formKey = GlobalKey<FormState>();
 
   final TextEditingController _kategoriController = TextEditingController();
@@ -24,10 +26,18 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
   bool _sedangMemuat = true;
   bool _sedangDisimpan = false;
 
+  // Koordinat lokasi toko.
+  double? _latitude;
+  double? _longitude;
+
+  // Izin menampilkan lokasi kepada pembeli.
+  bool _locationPublic = false;
+
   @override
   void initState() {
     super.initState();
     _ambilInformasiToko();
+    _ambilLokasiToko();
   }
 
   @override
@@ -37,55 +47,110 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
     super.dispose();
   }
 
-  // Mengambil data dari Supabase.
+  // Mengambil informasi operasional toko.
   Future<void> _ambilInformasiToko() async {
     try {
       final data = await _tokoService.ambilTokoSaya();
 
-      if (data != null && mounted) {
+      if (!mounted) return;
+
+      if (data != null) {
         setState(() {
           _kategoriController.text = data['kategori'] ?? '';
           _alamatController.text = data['alamat'] ?? '';
-          _aktif = data['aktif'] ?? true;
-
           _jamBuka = _parseJam(data['jam_buka']);
           _jamTutup = _parseJam(data['jam_tutup']);
+          _aktif = data['aktif'] ?? true;
         });
       }
     } catch (e) {
       _pesan('Gagal mengambil informasi toko: $e');
     } finally {
       if (mounted) {
-        setState(() => _sedangMemuat = false);
+        setState(() {
+          _sedangMemuat = false;
+        });
       }
     }
   }
 
-  TimeOfDay? _parseJam(dynamic value) {
-    if (value == null) return null;
+  // Mengambil lokasi toko yang tersimpan di Supabase.
+  Future<void> _ambilLokasiToko() async {
+    try {
+      final data = await _tokoService.ambilLokasiToko();
 
-    final bagian = value.toString().split(':');
-    if (bagian.length < 2) return null;
+      if (!mounted) return;
 
-    return TimeOfDay(
-      hour: int.tryParse(bagian[0]) ?? 0,
-      minute: int.tryParse(bagian[1]) ?? 0,
+      if (data != null) {
+        setState(() {
+          _latitude = (data['latitude'] as num?)?.toDouble();
+          _longitude = (data['longitude'] as num?)?.toDouble();
+          _locationPublic = data['location_public'] as bool? ?? false;
+        });
+      }
+    } catch (e) {
+      _pesan('Gagal mengambil lokasi toko: $e');
+    }
+  }
+
+  // Membuka halaman peta untuk memilih lokasi toko.
+  Future<void> _bukaPetaLokasi() async {
+    final hasil = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PilihLokasiTokoScreen(
+          latitudeAwal: _latitude,
+          longitudeAwal: _longitude,
+        ),
+      ),
     );
+
+    if (hasil == null || !mounted) return;
+
+    final latitude = hasil['latitude'];
+    final longitude = hasil['longitude'];
+
+    if (latitude == null || longitude == null) {
+      _pesan('Lokasi belum berhasil dipilih.');
+      return;
+    }
+
+    setState(() {
+      _latitude = (latitude as num).toDouble();
+      _longitude = (longitude as num).toDouble();
+    });
+
+    _pesan('Lokasi toko berhasil dipilih. Silakan tekan Simpan.');
   }
 
-  String _formatJam(TimeOfDay? jam) {
-    if (jam == null) return '';
+  TimeOfDay? _parseJam(String? value) {
+    if (value == null || value.isEmpty) return null;
 
-    final hour = jam.hour.toString().padLeft(2, '0');
-    final minute = jam.minute.toString().padLeft(2, '0');
+    try {
+      final bagian = value.split(':');
 
-    return '$hour:$minute';
+      return TimeOfDay(
+        hour: int.parse(bagian[0]),
+        minute: int.parse(bagian[1]),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
-  Future<void> _pilihJam(bool untukBuka) async {
+  String _formatJam(TimeOfDay? time) {
+    if (time == null) return '';
+
+    final jam = time.hour.toString().padLeft(2, '0');
+    final menit = time.minute.toString().padLeft(2, '0');
+
+    return '$jam:$menit';
+  }
+
+  Future<void> _pilihJam({required bool jamBuka}) async {
     final hasil = await showTimePicker(
       context: context,
-      initialTime: untukBuka
+      initialTime: jamBuka
           ? (_jamBuka ?? const TimeOfDay(hour: 8, minute: 0))
           : (_jamTutup ?? const TimeOfDay(hour: 17, minute: 0)),
     );
@@ -93,7 +158,7 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
     if (hasil == null || !mounted) return;
 
     setState(() {
-      if (untukBuka) {
+      if (jamBuka) {
         _jamBuka = hasil;
       } else {
         _jamTutup = hasil;
@@ -101,7 +166,7 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
     });
   }
 
-  // Menyimpan informasi operasional toko.
+  // Menyimpan informasi operasional dan lokasi toko.
   Future<void> _simpanInformasiToko() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -110,9 +175,17 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
       return;
     }
 
-    setState(() => _sedangDisimpan = true);
+    if (_latitude == null || _longitude == null) {
+      _pesan('Silakan pilih lokasi toko terlebih dahulu.');
+      return;
+    }
+
+    setState(() {
+      _sedangDisimpan = true;
+    });
 
     try {
+      // 1. Simpan informasi operasional ke tabel informasi_toko.
       await _tokoService.simpanInformasiToko(
         kategori: _kategoriController.text.trim(),
         alamat: _alamatController.text.trim(),
@@ -121,14 +194,42 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
         aktif: _aktif,
       );
 
+      // 2. Simpan koordinat dan izin publikasi ke store_settings.
+      await _tokoService.simpanLokasiToko(
+        latitude: _latitude!,
+        longitude: _longitude!,
+        locationPublic: _locationPublic,
+      );
+
       if (!mounted) return;
 
-      _pesan('Informasi toko berhasil disimpan.');
+      // 3. Ambil kembali lokasi dari Supabase untuk memastikan data tersimpan.
+      final dataLokasi = await _tokoService.ambilLokasiToko();
+
+      if (!mounted) return;
+
+      if (dataLokasi == null ||
+          dataLokasi['latitude'] == null ||
+          dataLokasi['longitude'] == null) {
+        throw Exception('Lokasi belum berhasil dibaca kembali dari Supabase.');
+      }
+
+      setState(() {
+        _latitude = (dataLokasi['latitude'] as num).toDouble();
+        _longitude = (dataLokasi['longitude'] as num).toDouble();
+        _locationPublic = dataLokasi['location_public'] as bool? ?? false;
+      });
+
+      _pesan('Informasi dan lokasi toko berhasil disimpan.');
     } catch (e) {
+      if (!mounted) return;
+
       _pesan('Gagal menyimpan informasi toko: $e');
     } finally {
       if (mounted) {
-        setState(() => _sedangDisimpan = false);
+        setState(() {
+          _sedangDisimpan = false;
+        });
       }
     }
   }
@@ -159,7 +260,7 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
           maxLines: maxLines,
           validator: (value) {
             if (value == null || value.trim().isEmpty) {
-              return '$label wajib diisi';
+              return '$label harus diisi';
             }
             return null;
           },
@@ -167,15 +268,18 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
             hintText: hint,
             prefixIcon: Icon(icon, color: primaryColor),
             filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            fillColor: const Color(0xFFF7F9F8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
+            ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
               borderSide: const BorderSide(color: Color(0xFFE0E0E0)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: primaryColor, width: 1.5),
+              borderSide: const BorderSide(color: primaryColor),
             ),
           ),
         ),
@@ -185,209 +289,246 @@ class _InformasiTokoScreenState extends State<InformasiTokoScreen> {
 
   Widget _pilihanJam({
     required String label,
-    required TimeOfDay? jam,
+    required TimeOfDay? waktu,
     required VoidCallback onTap,
   }) {
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFE0E0E0)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7F9F8),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE0E0E0)),
               ),
-              const SizedBox(height: 8),
-              Row(
+              child: Row(
                 children: [
-                  const Icon(Icons.access_time, color: primaryColor, size: 18),
-                  const SizedBox(width: 7),
+                  const Icon(Icons.access_time, color: primaryColor, size: 20),
+                  const SizedBox(width: 8),
                   Text(
-                    jam == null ? '--:--' : _formatJam(jam),
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    waktu == null ? 'Pilih jam' : waktu.format(context),
+                    style: const TextStyle(fontSize: 13),
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bagianLokasiToko() {
+    final lokasiSudahDipilih = _latitude != null && _longitude != null;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE0E0E0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.map_outlined, color: primaryColor),
+              SizedBox(width: 8),
+              Text(
+                'Lokasi Toko',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Text(
+            lokasiSudahDipilih
+                ? 'Koordinat lokasi toko sudah dipilih.'
+                : 'Kamu belum menentukan lokasi toko.',
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+          if (lokasiSudahDipilih) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Latitude: ${_latitude!.toStringAsFixed(6)}',
+              style: const TextStyle(fontSize: 12),
+            ),
+            Text(
+              'Longitude: ${_longitude!.toStringAsFixed(6)}',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _bukaPetaLokasi,
+              icon: const Icon(Icons.location_searching),
+              label: const Text('Pilih Lokasi di Peta'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: primaryColor,
+                side: const BorderSide(color: primaryColor),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Tampilkan lokasi kepada pembeli',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: const Text(
+              'Pembeli dapat melihat lokasi toko melalui NAYORA Maps.',
+              style: TextStyle(fontSize: 11),
+            ),
+            activeThumbColor: primaryColor,
+            value: _locationPublic,
+            onChanged: (value) {
+              setState(() {
+                _locationPublic = value;
+              });
+            },
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_sedangMemuat) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(color: primaryColor)),
+      );
+    }
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7F6),
       appBar: AppBar(
-        backgroundColor: primaryColor,
-        foregroundColor: Colors.white,
-        title: const Text('Informasi Toko', style: TextStyle(fontSize: 18)),
+        title: const Text(
+          'Informasi Toko',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black87,
+        elevation: 0,
       ),
-      body: _sedangMemuat
-          ? const Center(child: CircularProgressIndicator(color: primaryColor))
-          : Form(
-              key: _formKey,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: const Column(
-                        children: [
-                          Icon(
-                            Icons.storefront_outlined,
-                            color: primaryColor,
-                            size: 42,
-                          ),
-                          SizedBox(height: 10),
-                          Text(
-                            'Informasi Operasional Toko',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          SizedBox(height: 5),
-                          Text(
-                            'Atur kategori, alamat, dan jam operasional toko.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12, color: Colors.grey),
-                          ),
-                        ],
-                      ),
-                    ),
+      backgroundColor: const Color(0xFFF5F7F6),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _field(
+              label: 'Kategori Toko',
+              hint: 'Contoh: Makanan, Minuman, Kerajinan',
+              controller: _kategoriController,
+              icon: Icons.category_outlined,
+            ),
+            const SizedBox(height: 18),
 
-                    const SizedBox(height: 24),
+            _field(
+              label: 'Alamat Toko',
+              hint: 'Masukkan alamat lengkap toko',
+              controller: _alamatController,
+              icon: Icons.location_on_outlined,
+              maxLines: 3,
+            ),
+            const SizedBox(height: 18),
 
-                    _field(
-                      label: 'Kategori Toko',
-                      hint: 'Contoh: Makanan, Fashion, Kerajinan',
-                      controller: _kategoriController,
-                      icon: Icons.category_outlined,
-                    ),
+            _bagianLokasiToko(),
+            const SizedBox(height: 24),
 
-                    const SizedBox(height: 18),
+            const Text(
+              'Jam Operasional',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
 
-                    _field(
-                      label: 'Alamat Toko',
-                      hint: 'Masukkan alamat lengkap toko',
-                      controller: _alamatController,
-                      icon: Icons.location_on_outlined,
-                      maxLines: 3,
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    const Text(
-                      'Jam Operasional',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    Row(
-                      children: [
-                        _pilihanJam(
-                          label: 'Jam Buka',
-                          jam: _jamBuka,
-                          onTap: () => _pilihJam(true),
-                        ),
-                        const SizedBox(width: 12),
-                        _pilihanJam(
-                          label: 'Jam Tutup',
-                          jam: _jamTutup,
-                          onTap: () => _pilihJam(false),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 22),
-
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Status Toko',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          _aktif ? 'Toko sedang buka' : 'Toko sedang tutup',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        activeThumbColor: primaryColor,
-                        value: _aktif,
-                        onChanged: (value) {
-                          setState(() => _aktif = value);
-                        },
-                      ),
-                    ),
-
-                    const SizedBox(height: 28),
-
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: ElevatedButton(
-                        onPressed: _sedangDisimpan
-                            ? null
-                            : _simpanInformasiToko,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryColor,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: _sedangDisimpan
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('Simpan Informasi Toko'),
-                      ),
-                    ),
-                  ],
+            Row(
+              children: [
+                _pilihanJam(
+                  label: 'Jam Buka',
+                  waktu: _jamBuka,
+                  onTap: () => _pilihJam(jamBuka: true),
                 ),
+                const SizedBox(width: 12),
+                _pilihanJam(
+                  label: 'Jam Tutup',
+                  waktu: _jamTutup,
+                  onTap: () => _pilihJam(jamBuka: false),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Toko Sedang Aktif',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text(
+                'Atur apakah toko sedang beroperasi.',
+                style: TextStyle(fontSize: 12),
+              ),
+              activeThumbColor: primaryColor,
+              value: _aktif,
+              onChanged: (value) {
+                setState(() {
+                  _aktif = value;
+                });
+              },
+            ),
+            const SizedBox(height: 24),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _sedangDisimpan ? null : _simpanInformasiToko,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: primaryColor,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 15),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: _sedangDisimpan
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text(
+                        'Simpan Informasi Toko',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
               ),
             ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -6,9 +6,14 @@ import 'checkout_screen.dart';
 class CartScreen extends StatefulWidget {
   final Map<String, dynamic>? addedProduct;
   final int? initialQuantity;
+  final VoidCallback? onBackToHome;
 
-  const CartScreen({super.key, this.addedProduct, this.initialQuantity});
-
+  const CartScreen({
+    super.key,
+    this.addedProduct,
+    this.initialQuantity,
+    this.onBackToHome,
+  });
   @override
   State<CartScreen> createState() => _CartScreenState();
 }
@@ -528,7 +533,11 @@ class _CartScreenState extends State<CartScreen> {
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: () {
-                Navigator.pop(context);
+                if (widget.onBackToHome != null) {
+                  widget.onBackToHome!();
+                } else {
+                  Navigator.pop(context);
+                }
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF006B42),

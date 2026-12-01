@@ -96,11 +96,12 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   }
 
   // ==========================================
-  // AMBIL SEMUA PRODUK DARI SUPABASE
+  // AMBIL PRODUK, NAMA TOKO DAN FOTO TOKO
   // ==========================================
   Future<List<Map<String, String>>> _ambilProduk() async {
     final supabase = Supabase.instance.client;
 
+    // Ambil produk
     final response = await supabase
         .from('products')
         .select('''
@@ -122,41 +123,70 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
 
     if (data.isEmpty) return [];
 
+    // Ambil ID penjual
     final sellerIds = data
         .map((p) => p['seller_id']?.toString() ?? '')
         .where((id) => id.isNotEmpty)
         .toSet()
         .toList();
 
-    final Map<String, String> namaPenjualMap = {};
+    // Penyimpanan data toko
+    final Map<String, String> namaTokoMap = {};
+    final Map<String, String> fotoTokoMap = {};
 
     if (sellerIds.isNotEmpty) {
       try {
+        // Periksa status penjual
         final profiles = await supabase
             .from('profiles')
-            .select('id, nama, role, seller_status')
+            .select('id, role, seller_status')
             .inFilter('id', sellerIds);
 
-        for (final profile in profiles) {
-          final id = profile['id']?.toString() ?? '';
-          final nama = profile['nama']?.toString() ?? '';
-          final role = profile['role']?.toString() ?? '';
-          final status = profile['seller_status']?.toString() ?? '';
+        final sellerApproved = profiles
+            .where(
+              (p) =>
+                  p['role']?.toString() == 'seller' &&
+                  p['seller_status']?.toString() == 'approved',
+            )
+            .map((p) => p['id'].toString())
+            .toList();
 
-          if (role == 'seller' && status == 'approved') {
-            namaPenjualMap[id] = nama.isNotEmpty ? nama : 'Penjual UMKM';
+        if (sellerApproved.isNotEmpty) {
+          // Ambil nama dan foto toko
+          final toko = await supabase
+              .from('store_settings')
+              .select('seller_id, nama_toko, foto_url')
+              .inFilter('seller_id', sellerApproved);
+
+          for (final t in toko) {
+            final id = t['seller_id']?.toString() ?? '';
+
+            final nama = t['nama_toko']?.toString().trim() ?? '';
+
+            final foto = t['foto_url']?.toString().trim() ?? '';
+
+            if (id.isNotEmpty) {
+              namaTokoMap[id] = nama.isNotEmpty ? nama : 'Penjual UMKM';
+
+              fotoTokoMap[id] = foto;
+            }
           }
         }
       } catch (e) {
-        debugPrint('Gagal mengambil nama penjual: $e');
+        debugPrint('Gagal mengambil informasi toko: $e');
       }
     }
 
+    // Gabungkan produk dan informasi toko
     return data.map((p) {
       final idPenjual = p['seller_id']?.toString() ?? '';
+
       final nama = p['nama_produk']?.toString() ?? '';
+
       final harga = p['harga'];
+
       final foto = p['foto_url']?.toString() ?? '';
+
       final varian = p['varian'];
 
       return <String, String>{
@@ -177,7 +207,10 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
             ? varian
             : varian.toString(),
         'created_at': p['created_at']?.toString() ?? '',
-        'nama_penjual': namaPenjualMap[idPenjual] ?? 'Penjual UMKM',
+
+        // Data toko dari store_settings
+        'nama_penjual': namaTokoMap[idPenjual] ?? 'Penjual UMKM',
+        'foto_toko': fotoTokoMap[idPenjual] ?? '',
       };
     }).toList();
   }
@@ -187,6 +220,8 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   // ==========================================
   Future<void> _refreshProduk() async {
     final future = _ambilProduk();
+
+    if (!mounted) return;
 
     setState(() {
       _produkFuture = future;
@@ -218,7 +253,9 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   List<Map<String, String>> _filterProduk(List<Map<String, String>> produk) {
     return produk.where((p) {
       final nama = (p['nama_produk'] ?? '').toLowerCase();
+
       final kategori = (p['kategori'] ?? '').toLowerCase();
+
       final penjual = (p['nama_penjual'] ?? '').toLowerCase();
 
       final cocokPencarian =
@@ -242,22 +279,20 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
 
   // ==========================================
   // BOTTOM NAVIGATION
+  // TETAP SEPERTI KODE ASLI
   // ==========================================
   void _onBottomNavigationTap(int index) {
     switch (index) {
       case 0:
-        // Kembali ke halaman Beranda sebelumnya.
         if (Navigator.canPop(context)) {
           Navigator.pop(context);
         }
         break;
 
       case 1:
-        // Sudah berada di halaman Kategori.
         break;
 
       case 2:
-        // Membuka Keranjang.
         Navigator.push(
           context,
           MaterialPageRoute(builder: (context) => const CartScreen()),
@@ -265,7 +300,6 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
         break;
 
       case 3:
-        // Membuka halaman Akun.
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -282,15 +316,12 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   }
 
   // ==========================================
-  // KARTU KATEGORI - TAMPILAN BARU
-  // ==========================================
-
-  // ==========================================
-  // KARTU KATEGORI - SAMA DENGAN HOME SCREEN
+  // KARTU KATEGORI
   // ==========================================
   Widget _buildKategori(Map<String, dynamic> item) {
     final nama = item['nama'] as String;
     final ikon = item['ikon'] as IconData;
+    final aktif = _kategoriAktif == nama;
 
     return GestureDetector(
       onTap: () {
@@ -298,17 +329,39 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
           _kategoriAktif = nama;
         });
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircleAvatar(
-            radius: 24,
-            backgroundColor: primaryColor,
-            child: Icon(ikon, color: Colors.white, size: 22),
-          ),
-          const SizedBox(height: 6),
-          Text(nama, style: const TextStyle(fontSize: 12, color: Colors.black)),
-        ],
+      child: SizedBox(
+        width: 62,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: aktif ? primaryColor : const Color(0xFFE5F3EB),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(
+                ikon,
+                color: aktif ? Colors.white : primaryColor,
+                size: 23,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              nama,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: aktif ? FontWeight.w700 : FontWeight.w500,
+                color: aktif ? primaryColor : Colors.black87,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -322,7 +375,8 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
     if (foto.startsWith('http://') || foto.startsWith('https://')) {
       return Image.network(
         foto,
-        fit: BoxFit.contain,
+        fit: BoxFit.cover,
+        width: double.infinity,
         errorBuilder: (context, error, stackTrace) => _gambarKosong(),
       );
     }
@@ -330,7 +384,8 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
     if (foto.startsWith('assets/')) {
       return Image.asset(
         foto,
-        fit: BoxFit.contain,
+        fit: BoxFit.cover,
+        width: double.infinity,
         errorBuilder: (context, error, stackTrace) => _gambarKosong(),
       );
     }
@@ -341,6 +396,36 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   Widget _gambarKosong() {
     return Center(
       child: Icon(Icons.image_outlined, size: 38, color: Colors.grey.shade400),
+    );
+  }
+
+  // ==========================================
+  // FOTO PROFIL TOKO
+  // ==========================================
+  Widget _buildFotoToko(String foto) {
+    if (foto.isEmpty ||
+        (!foto.startsWith('http://') && !foto.startsWith('https://'))) {
+      return CircleAvatar(
+        radius: 12,
+        backgroundColor: const Color(0xFFE5F3EB),
+        child: Icon(Icons.storefront, size: 14, color: primaryColor),
+      );
+    }
+
+    return ClipOval(
+      child: Image.network(
+        foto,
+        width: 24,
+        height: 24,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          return CircleAvatar(
+            radius: 12,
+            backgroundColor: const Color(0xFFE5F3EB),
+            child: Icon(Icons.storefront, size: 14, color: primaryColor),
+          );
+        },
+      ),
     );
   }
 
@@ -366,12 +451,12 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
                 child: Container(
                   width: double.infinity,
                   color: const Color(0xFFF8FAF9),
-                  padding: const EdgeInsets.all(9),
                   child: _gambarProduk(produk),
                 ),
               ),
+
               Padding(
-                padding: const EdgeInsets.fromLTRB(10, 10, 10, 11),
+                padding: const EdgeInsets.fromLTRB(10, 9, 10, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -386,26 +471,27 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
                         color: Color(0xFF303B34),
                       ),
                     ),
-                    const SizedBox(height: 7),
+
+                    const SizedBox(height: 6),
+
                     Text(
                       produk['price'] ?? 'Rp0',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                         color: primaryColor,
                       ),
                     ),
-                    const SizedBox(height: 7),
+
+                    const SizedBox(height: 8),
+
+                    // FOTO DAN NAMA TOKO
                     Row(
                       children: [
-                        Icon(
-                          Icons.storefront_outlined,
-                          size: 13,
-                          color: Colors.grey.shade600,
-                        ),
-                        const SizedBox(width: 4),
+                        _buildFotoToko(produk['foto_toko'] ?? ''),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             produk['nama_penjual'] ?? 'Penjual UMKM',
@@ -488,6 +574,7 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
         }
 
         return GridView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(0, 12, 0, 24),
           itemCount: hasil.length,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -511,6 +598,7 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: backgroundColor,
+
       appBar: AppBar(
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF26332D),
@@ -522,9 +610,6 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
         ),
       ),
 
-      // ==========================================
-      // BODY KATEGORI
-      // ==========================================
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -547,6 +632,7 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
                       ? IconButton(
                           onPressed: () {
                             _searchController.clear();
+
                             setState(() {
                               _searchQuery = '';
                             });
@@ -557,6 +643,7 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
                   filled: true,
                   fillColor: Colors.white,
                   isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 13),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(13),
                     borderSide: const BorderSide(color: Color(0xFFE5EBE7)),
@@ -585,18 +672,14 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
 
               const SizedBox(height: 12),
 
-              // ==========================================
-              // KATEGORI - SAMA DENGAN HOME SCREEN
-              // ==========================================
+              // PILIHAN KATEGORI
               SizedBox(
                 width: double.infinity,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: _kategori
                       .where((item) => item['nama'] != 'Semua')
-                      .map((item) {
-                        return _buildKategori(item);
-                      })
+                      .map(_buildKategori)
                       .toList(),
                 ),
               ),
@@ -638,9 +721,7 @@ class _KategoriMenuScreenState extends State<KategoriMenuScreen> {
         ),
       ),
 
-      // ==========================================
-      // BOTTOM NAVIGATION
-      // ==========================================
+      // BOTTOM NAVIGATION TETAP
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: 1,
         onTap: _onBottomNavigationTap,
