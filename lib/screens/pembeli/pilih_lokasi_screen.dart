@@ -330,6 +330,7 @@ class _PilihLokasiScreenState extends State<PilihLokasiScreen> {
     }
   }
 
+  // Menampilkan pesan melalui SnackBar.
   void _tampilkanPesan(String pesan) {
     if (!mounted) return;
 
@@ -360,6 +361,49 @@ class _PilihLokasiScreenState extends State<PilihLokasiScreen> {
           ? const Center(child: CircularProgressIndicator(color: primaryColor))
           : Column(
               children: [
+                // Menampilkan pesan error jika lokasi gagal dimuat.
+                if (_pesanError != null)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.red.shade200),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          color: Colors.red.shade700,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _pesanError!,
+                            style: TextStyle(
+                              color: Colors.red.shade700,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () {
+                            setState(() {
+                              _pesanError = null;
+                            });
+                          },
+                          icon: const Icon(Icons.close, size: 18),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                        ),
+                      ],
+                    ),
+                  ),
+
                 _buildSearchSection(),
                 Expanded(child: _buildMap()),
                 _buildLocationPanel(),
@@ -444,7 +488,6 @@ class _PilihLokasiScreenState extends State<PilihLokasiScreen> {
               ),
             ],
           ),
-
           if (_hasilPencarian.isNotEmpty) ...[
             const SizedBox(height: 12),
             const Text(
@@ -457,7 +500,7 @@ class _PilihLokasiScreenState extends State<PilihLokasiScreen> {
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: _hasilPencarian.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
+                separatorBuilder: (context, index) => const Divider(height: 1),
                 itemBuilder: (context, index) {
                   final hasil = _hasilPencarian[index];
                   final nama = hasil['display_name']?.toString() ?? '';
@@ -774,6 +817,7 @@ class _PilihLokasiScreenState extends State<PilihLokasiScreen> {
     );
   }
 
+  // Widget untuk menampilkan koordinat.
   Widget _buildCoordinateItem(String label, String value) {
     return Container(
       padding: const EdgeInsets.all(10),
