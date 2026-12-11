@@ -22,6 +22,9 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
   List<Map<String, dynamic>> _pesanan = [];
   Set<String> _reviewedItems = {};
 
+  // Menyimpan ID pesanan yang sedang diproses pembatalannya.
+  final Set<String> _pesananSedangDibatalkan = {};
+
   String _filterStatus = 'Semua';
 
   // Menyimpan Future URL bukti agar tidak terus meminta signed URL
@@ -112,6 +115,152 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     }
   }
 
+  // ============================================================
+  // FITUR BARU: PEMBATALAN PESANAN PEMBELI
+  // ============================================================
+
+  Future<void> _batalkanPesanan(Map<String, dynamic> order) async {
+    final orderId = order['id']?.toString() ?? '';
+    final status = order['status']?.toString().toLowerCase() ?? '';
+
+    if (orderId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ID pesanan tidak ditemukan.')),
+      );
+      return;
+    }
+
+    // Pembatalan hanya diperbolehkan ketika status masih pending.
+    if (status != 'pending') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pesanan tidak dapat dibatalkan karena sudah diproses.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Dialog konfirmasi pembatalan.
+    final konfirmasi = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Text(
+            'Batalkan Pesanan?',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          content: const Text(
+            'Apakah kamu yakin ingin membatalkan pesanan ini? '
+            'Pesanan yang sudah dibatalkan tidak dapat diproses kembali.',
+            style: TextStyle(fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, false);
+              },
+              child: const Text('Tidak', style: TextStyle(color: Colors.grey)),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+              ),
+              child: const Text('Ya, Batalkan'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (konfirmasi != true || !mounted) return;
+
+    final user = supabase.auth.currentUser;
+
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Silakan login terlebih dahulu.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _pesananSedangDibatalkan.add(orderId);
+    });
+
+    try {
+      // Mengubah status hanya jika:
+      // 1. ID pesanan sesuai.
+      // 2. Pesanan milik pembeli yang sedang login.
+      // 3. Status pesanan masih pending.
+      final response = await supabase
+          .from('orders')
+          .update({'status': 'cancelled'})
+          .eq('id', orderId)
+          .eq('buyer_id', user.id)
+          .eq('status', 'pending')
+          .select('id');
+
+      if (!mounted) return;
+
+      // Jika tidak ada baris yang berubah, kemungkinan status
+      // sudah berubah atau pembeli tidak memiliki akses.
+      if (response.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Pesanan gagal dibatalkan. Status mungkin sudah berubah.',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+
+        await _muatPesanan();
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pesanan berhasil dibatalkan.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+
+      // Memuat ulang daftar pesanan setelah berhasil dibatalkan.
+      await _muatPesanan();
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal membatalkan pesanan: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _pesananSedangDibatalkan.remove(orderId);
+        });
+      }
+    }
+  }
+
+  // ============================================================
+  // FORMAT RUPIAH DAN TANGGAL
+  // ============================================================
+
   String _rupiah(dynamic value) {
     final nominal = value is num
         ? value
@@ -148,6 +297,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
         '${local.hour.toString().padLeft(2, '0')}:'
         '${local.minute.toString().padLeft(2, '0')}';
   }
+
+  // ============================================================
+  // STATUS PESANAN
+  // ============================================================
 
   String _status(String value) {
     switch (value.toLowerCase()) {
@@ -235,6 +388,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     );
   }
 
+  // ============================================================
+  // GAMBAR PRODUK
+  // ============================================================
+
   Widget _gambarProduk(dynamic image) {
     final url = image?.toString() ?? '';
 
@@ -269,6 +426,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       },
     );
   }
+
+  // ============================================================
+  // BUKTI PENGIRIMAN
+  // ============================================================
 
   // Mengambil signed URL dari bucket private order-proofs.
   Future<String?> _ambilUrlBukti(String? path) async {
@@ -473,6 +634,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     );
   }
 
+  // ============================================================
+  // REVIEW PRODUK
+  // ============================================================
+
   Future<void> _bukaReview(
     Map<String, dynamic> order,
     Map<String, dynamic> item,
@@ -518,6 +683,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       await _muatPesanan();
     }
   }
+
+  // ============================================================
+  // DATA ITEM DAN FILTER PESANAN
+  // ============================================================
 
   // Mengubah data items menjadi daftar produk.
   List<Map<String, dynamic>> _ambilItems(Map<String, dynamic> order) {
@@ -567,6 +736,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       return statuses.contains(status);
     }).length;
   }
+
+  // ============================================================
+  // RINGKASAN PESANAN
+  // ============================================================
 
   Widget _ringkasanPesanan() {
     final selesai = _jumlahStatus(['completed']);
@@ -640,6 +813,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     );
   }
 
+  // ============================================================
+  // FILTER PESANAN
+  // ============================================================
+
   Widget _filterPesanan() {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -674,13 +851,21 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     );
   }
 
+  // ============================================================
+  // KARTU PESANAN
+  // ============================================================
+
   Widget _kartuPesanan(Map<String, dynamic> order) {
     final items = _ambilItems(order);
 
     final status = order['status']?.toString() ?? 'pending';
     final isCompleted = status.toLowerCase() == 'completed';
+    final isPending = status.toLowerCase() == 'pending';
 
     final orderId = order['id']?.toString() ?? '';
+
+    // Memeriksa apakah pesanan sedang dibatalkan.
+    final isCancelling = _pesananSedangDibatalkan.contains(orderId);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
@@ -922,11 +1107,52 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
                 ),
               ],
             ),
+
+            // ==================================================
+            // TOMBOL BARU: BATALKAN PESANAN
+            // Hanya muncul jika status masih pending.
+            // ==================================================
+            if (isPending) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: isCancelling
+                      ? null
+                      : () => _batalkanPesanan(order),
+                  icon: isCancelling
+                      ? const SizedBox(
+                          width: 17,
+                          height: 17,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.red,
+                          ),
+                        )
+                      : const Icon(Icons.cancel_outlined),
+                  label: Text(
+                    isCancelling ? 'Membatalkan...' : 'Batalkan Pesanan',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red,
+                    side: const BorderSide(color: Colors.red),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
+
+  // ============================================================
+  // TAMPILAN KOSONG
+  // ============================================================
 
   Widget _pesananKosong() {
     return ListView(
@@ -974,6 +1200,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     );
   }
 
+  // ============================================================
+  // TAMPILAN ERROR
+  // ============================================================
+
   Widget _tampilanError() {
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -1009,6 +1239,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       ],
     );
   }
+
+  // ============================================================
+  // BUILD
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {

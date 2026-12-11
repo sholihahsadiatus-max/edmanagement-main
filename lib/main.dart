@@ -13,7 +13,6 @@ Future<void> main() async {
   await Supabase.initialize(
     url: 'https://cqzzrxeukcxkstdxfeiy.supabase.co',
     publishableKey: 'sb_publishable_forJiulthVcRmNGHfQUO1g_1DkiL3pq',
-
   );
 
   // Jalankan aplikasi setelah Supabase berhasil diinisialisasi
@@ -39,9 +38,7 @@ class MyApp extends StatelessWidget {
         primaryColor: const Color(0xFF006B42),
         useMaterial3: true,
 
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF006B42),
-        ),
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF006B42)),
       ),
 
       home: const LoginScreen(),

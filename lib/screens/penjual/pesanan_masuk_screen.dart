@@ -79,7 +79,6 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
     if (value == null || value.toString().trim().isEmpty) {
       return fallback;
     }
-
     return value.toString();
   }
 
@@ -90,12 +89,10 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
 
   String _rupiah(dynamic value) {
     final angka = _angka(value);
-
     final hasil = angka.toString().replaceAllMapped(
       RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
       (match) => '${match[1]}.',
     );
-
     return 'Rp$hasil';
   }
 
@@ -103,11 +100,9 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
     if (value == null) return '-';
 
     final tanggal = DateTime.tryParse(value.toString());
-
     if (tanggal == null) return '-';
 
     final lokal = tanggal.toLocal();
-
     String dua(int angka) => angka.toString().padLeft(2, '0');
 
     return '${dua(lokal.day)}/${dua(lokal.month)}/${lokal.year} '
@@ -199,11 +194,24 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   bool _pesananMasuk(Map<String, dynamic> pesanan) {
-    return _status(pesanan) != 'completed';
+    return [
+      'pending',
+      'confirmed',
+      'processing',
+      'shipped',
+    ].contains(_status(pesanan));
   }
 
   bool _pesananSelesai(Map<String, dynamic> pesanan) {
     return _status(pesanan) == 'completed';
+  }
+
+  bool _pesananDibatalkan(Map<String, dynamic> pesanan) {
+    return _status(pesanan) == 'cancelled';
+  }
+
+  bool _sudahDikonfirmasi(Map<String, dynamic> pesanan) {
+    return pesanan['seller_cancel_confirmed'] == true;
   }
 
   TextEditingController _controllerCatatan(String id) {
@@ -211,7 +219,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   // =========================================================
-  // PREVIEW FOTO - WEB DAN ANDROID
+  // PREVIEW FOTO
   // =========================================================
 
   Widget _tampilkanPreviewFoto(XFile foto) {
@@ -258,7 +266,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   // =========================================================
-  // AMBIL FOTO LANGSUNG DARI KAMERA
+  // AMBIL FOTO DARI KAMERA
   // =========================================================
 
   Future<void> _pilihFoto(String id, ImageSource source) async {
@@ -286,7 +294,6 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
     }
   }
 
-  // Langsung membuka kamera, tidak menampilkan galeri.
   Future<void> _tampilkanPilihanFoto(String id) async {
     await _pilihFoto(id, ImageSource.camera);
   }
@@ -317,11 +324,8 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
       case 'webp':
         contentType = 'image/webp';
         break;
-      case 'jpg':
-      case 'jpeg':
       default:
         contentType = 'image/jpeg';
-        break;
     }
 
     final namaFile =
@@ -346,7 +350,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   // =========================================================
-  // KIRIM PESANAN BESERTA BUKTI PENGIRIMAN
+  // KIRIM BUKTI PENGIRIMAN
   // =========================================================
 
   Future<void> _kirimPesanan(Map<String, dynamic> pesanan) async {
@@ -354,6 +358,15 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
     final foto = _fotoBukti[id];
 
     if (id.isEmpty) return;
+
+    if (_status(pesanan) != 'processing') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pesanan tidak lagi dalam tahap diproses.'),
+        ),
+      );
+      return;
+    }
 
     if (foto == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -382,12 +395,9 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
     try {
       final catatan = _controllerCatatan(id).text.trim();
 
-      // Tahap 1: Upload foto ke Storage.
       tahap = 'Mengunggah foto ke Supabase Storage';
-
       final namaFile = await _uploadBukti(id, foto);
 
-      // Tahap 2: Simpan bukti dan ubah status melalui satu RPC.
       tahap = 'Menyimpan bukti dan mengubah status pesanan';
 
       await supabase.rpc(
@@ -452,6 +462,12 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
 
     if (id.isEmpty || _pesananDiproses.contains(id)) return;
 
+    final statusSekarang = _status(pesanan);
+
+    if (statusSekarang == 'cancelled' || statusSekarang == 'completed') {
+      return;
+    }
+
     setState(() {
       _pesananDiproses.add(id);
     });
@@ -496,7 +512,107 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   // =========================================================
-  // TOMBOL TINDAKAN BERDASARKAN STATUS
+  // KONFIRMASI PEMBATALAN OLEH PENJUAL
+  // =========================================================
+
+  Future<void> _konfirmasiPembatalan(Map<String, dynamic> pesanan) async {
+    final id = _teks(pesanan['id'], '');
+
+    if (id.isEmpty) return;
+
+    if (_status(pesanan) != 'cancelled') {
+      return;
+    }
+
+    if (_sudahDikonfirmasi(pesanan)) {
+      return;
+    }
+
+    final setuju = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Text('Konfirmasi Pembatalan'),
+          content: const Text(
+            'Apakah kamu yakin sudah mengetahui pembatalan pesanan ini? '
+            'Status pesanan tetap Dibatalkan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text(
+                'Kembali',
+                style: TextStyle(color: Colors.grey),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: hijau,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Ya, Konfirmasi'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (setuju != true || !mounted) return;
+    if (_pesananDiproses.contains(id)) return;
+
+    setState(() {
+      _pesananDiproses.add(id);
+    });
+
+    try {
+      await supabase.rpc(
+        'konfirmasi_pembatalan_penjual',
+        params: {'p_order_id': id},
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pembatalan pesanan berhasil dikonfirmasi.'),
+          backgroundColor: hijau,
+        ),
+      );
+
+      await _muatUlang();
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengonfirmasi pembatalan: ${error.message}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Terjadi kesalahan: $error'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _pesananDiproses.remove(id);
+        });
+      }
+    }
+  }
+
+  // =========================================================
+  // TOMBOL TINDAKAN PESANAN AKTIF
   // =========================================================
 
   Widget _tombolTindakan(Map<String, dynamic> pesanan) {
@@ -558,6 +674,70 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   // =========================================================
+  // TOMBOL KONFIRMASI PEMBATALAN
+  // =========================================================
+
+  Widget _tombolKonfirmasiPembatalan(Map<String, dynamic> pesanan) {
+    final id = _teks(pesanan['id'], '');
+    final loading = _pesananDiproses.contains(id);
+    final sudahKonfirmasi = _sudahDikonfirmasi(pesanan);
+
+    if (sudahKonfirmasi) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: hijau.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: hijau.withValues(alpha: 0.25)),
+        ),
+        child: const Row(
+          children: [
+            Icon(Icons.check_circle, color: hijau),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Pembatalan sudah dikonfirmasi penjual.',
+                style: TextStyle(
+                  color: hijau,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        onPressed: loading ? null : () => _konfirmasiPembatalan(pesanan),
+        icon: loading
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Icon(Icons.check_circle_outline),
+        label: Text(loading ? 'Mengonfirmasi...' : 'Konfirmasi Pembatalan'),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: hijau,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // =========================================================
   // FORM BUKTI PENGIRIMAN
   // =========================================================
 
@@ -588,16 +768,12 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
               ),
             ],
           ),
-
           const SizedBox(height: 6),
-
           const Text(
             'Ambil foto paket atau barang yang akan dikirim sebagai bukti.',
             style: TextStyle(fontSize: 12, color: Colors.black54),
           ),
-
           const SizedBox(height: 12),
-
           if (foto != null)
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
@@ -624,9 +800,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                 ],
               ),
             ),
-
           const SizedBox(height: 10),
-
           OutlinedButton.icon(
             onPressed: loading ? null : () => _tampilkanPilihanFoto(id),
             icon: const Icon(Icons.photo_camera_outlined),
@@ -636,9 +810,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
               minimumSize: const Size(double.infinity, 44),
             ),
           ),
-
           const SizedBox(height: 12),
-
           TextField(
             controller: _controllerCatatan(id),
             maxLines: 2,
@@ -653,9 +825,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
               ),
             ),
           ),
-
           const SizedBox(height: 8),
-
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
@@ -728,9 +898,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-
                     const SizedBox(height: 14),
-
                     ClipRRect(
                       borderRadius: BorderRadius.circular(12),
                       child: Image.network(
@@ -778,9 +946,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                         },
                       ),
                     ),
-
                     const SizedBox(height: 14),
-
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -799,7 +965,6 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                         ),
                       ],
                     ),
-
                     if (_teks(pesanan['shipping_note'], '').isNotEmpty) ...[
                       const SizedBox(height: 10),
                       Row(
@@ -820,9 +985,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                         ],
                       ),
                     ],
-
                     const SizedBox(height: 18),
-
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
@@ -863,10 +1026,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   // KARTU PESANAN
   // =========================================================
 
-  Widget _kartuPesanan(
-    Map<String, dynamic> pesanan, {
-    required bool tampilkanTindakan,
-  }) {
+  Widget _kartuPesanan(Map<String, dynamic> pesanan, {required String jenis}) {
     final status = _status(pesanan);
     final warna = _warnaStatus(status);
     final produk = _daftarProduk(pesanan['items']);
@@ -881,8 +1041,11 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
         tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         leading: CircleAvatar(
-          backgroundColor: hijau.withValues(alpha: 0.10),
-          child: const Icon(Icons.receipt_long, color: hijau),
+          backgroundColor: warna.withValues(alpha: 0.10),
+          child: Icon(
+            status == 'cancelled' ? Icons.cancel_outlined : Icons.receipt_long,
+            color: warna,
+          ),
         ),
         title: Text(
           _teks(pesanan['buyer_name'], 'Pembeli'),
@@ -935,14 +1098,11 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
         ),
         children: [
           const Divider(),
-
           _barisDetail('ID pesanan', _teks(pesanan['id'])),
           _barisDetail('Nama pembeli', _teks(pesanan['buyer_name'])),
           _barisDetail('Telepon', _teks(pesanan['buyer_phone'])),
           _barisDetail('Alamat', _teks(pesanan['delivery_address'])),
-
           const SizedBox(height: 12),
-
           const Align(
             alignment: Alignment.centerLeft,
             child: Text(
@@ -950,9 +1110,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
           ),
-
           const SizedBox(height: 8),
-
           if (produk.isEmpty)
             const Align(
               alignment: Alignment.centerLeft,
@@ -1000,9 +1158,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                 ),
               );
             }),
-
           const Divider(height: 24),
-
           _barisDetail(
             'Total pembayaran',
             _rupiah(pesanan['total_amount']),
@@ -1011,14 +1167,10 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
 
           if (status == 'shipped' || status == 'completed') ...[
             const SizedBox(height: 12),
-
             _barisDetail('Tanggal dikirim', _tanggal(pesanan['shipped_at'])),
-
             _barisDetail('Tanggal selesai', _tanggal(pesanan['completed_at'])),
-
             if (_teks(pesanan['shipping_note'], '').isNotEmpty)
               _barisDetail('Catatan kirim', _teks(pesanan['shipping_note'])),
-
             OutlinedButton.icon(
               onPressed: () => _lihatBukti(pesanan),
               icon: const Icon(Icons.photo_outlined),
@@ -1030,9 +1182,36 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
             ),
           ],
 
-          if (tampilkanTindakan) ...[
+          if (jenis == 'masuk') ...[
             const SizedBox(height: 14),
             _tombolTindakan(pesanan),
+          ] else if (jenis == 'dibatalkan') ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.red.withValues(alpha: 0.18)),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, color: Colors.red, size: 19),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Pesanan ini telah dibatalkan oleh pembeli. '
+                      'Pesanan tidak dapat diproses kembali.',
+                      style: TextStyle(color: Colors.red, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _tombolKonfirmasiPembatalan(pesanan),
           ] else ...[
             const SizedBox(height: 8),
             const Row(
@@ -1084,18 +1263,44 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   }
 
   // =========================================================
-  // DAFTAR PESANAN
+  // DAFTAR PESANAN BERDASARKAN TAB
   // =========================================================
 
   Widget _daftarPesanan(
     List<Map<String, dynamic>> semuaPesanan, {
-    required bool selesai,
+    required String jenis,
   }) {
-    final daftar = semuaPesanan
-        .where(selesai ? _pesananSelesai : _pesananMasuk)
-        .toList();
+    final List<Map<String, dynamic>> daftar;
+
+    switch (jenis) {
+      case 'selesai':
+        daftar = semuaPesanan.where(_pesananSelesai).toList();
+        break;
+      case 'dibatalkan':
+        daftar = semuaPesanan.where(_pesananDibatalkan).toList();
+        break;
+      default:
+        daftar = semuaPesanan.where(_pesananMasuk).toList();
+    }
 
     if (daftar.isEmpty) {
+      String pesan;
+      IconData ikon;
+
+      switch (jenis) {
+        case 'selesai':
+          pesan = 'Belum ada pesanan selesai';
+          ikon = Icons.task_alt;
+          break;
+        case 'dibatalkan':
+          pesan = 'Belum ada pesanan dibatalkan';
+          ikon = Icons.cancel_outlined;
+          break;
+        default:
+          pesan = 'Belum ada pesanan masuk';
+          ikon = Icons.inbox_outlined;
+      }
+
       return RefreshIndicator(
         onRefresh: _muatUlang,
         color: hijau,
@@ -1103,26 +1308,15 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
             const SizedBox(height: 150),
-
-            Icon(
-              selesai ? Icons.task_alt : Icons.inbox_outlined,
-              color: Colors.grey.shade400,
-              size: 55,
-            ),
-
+            Icon(ikon, color: Colors.grey.shade400, size: 55),
             const SizedBox(height: 14),
-
             Center(
               child: Text(
-                selesai
-                    ? 'Belum ada pesanan selesai'
-                    : 'Belum ada pesanan masuk',
+                pesan,
                 style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
               ),
             ),
-
             const SizedBox(height: 6),
-
             Center(
               child: Text(
                 'Tarik layar ke bawah untuk memperbarui.',
@@ -1142,7 +1336,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: daftar.length,
         itemBuilder: (context, index) {
-          return _kartuPesanan(daftar[index], tampilkanTindakan: !selesai);
+          return _kartuPesanan(daftar[index], jenis: jenis);
         },
       ),
     );
@@ -1155,7 +1349,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         backgroundColor: latar,
         appBar: AppBar(
@@ -1167,6 +1361,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
             style: TextStyle(fontWeight: FontWeight.w600),
           ),
           bottom: const TabBar(
+            isScrollable: true,
             indicatorColor: Colors.white,
             indicatorWeight: 3,
             labelColor: Colors.white,
@@ -1177,6 +1372,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                 icon: Icon(Icons.check_circle_outline),
                 text: 'Pesanan Selesai',
               ),
+              Tab(icon: Icon(Icons.cancel_outlined), text: 'Dibatalkan'),
             ],
           ),
         ),
@@ -1201,20 +1397,14 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
                         color: Colors.red,
                         size: 42,
                       ),
-
                       const SizedBox(height: 12),
-
                       const Text(
                         'Gagal mengambil data pesanan',
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
-
                       const SizedBox(height: 8),
-
                       Text('${snapshot.error}', textAlign: TextAlign.center),
-
                       const SizedBox(height: 12),
-
                       ElevatedButton.icon(
                         onPressed: () {
                           setState(() {
@@ -1234,8 +1424,9 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
 
             return TabBarView(
               children: [
-                _daftarPesanan(semuaPesanan, selesai: false),
-                _daftarPesanan(semuaPesanan, selesai: true),
+                _daftarPesanan(semuaPesanan, jenis: 'masuk'),
+                _daftarPesanan(semuaPesanan, jenis: 'selesai'),
+                _daftarPesanan(semuaPesanan, jenis: 'dibatalkan'),
               ],
             );
           },
