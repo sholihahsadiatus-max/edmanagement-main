@@ -272,6 +272,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  flutter_wilayah_indonesia:
+    dependency: "direct main"
+    description:
+      name: flutter_wilayah_indonesia
+      sha256: "0dfd626d783fa0ff52e92752067aa2dc4352e059a6746c7dd5510379873fa0b3"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.0"
   functions_client:
     dependency: transitive
     description:
@@ -380,10 +388,10 @@ packages:
     dependency: "direct main"
     description:
       name: http
-      sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"
+      sha256: "79f17b885a65319586e991fd2a5adaf1cb5d42e2a5c284ed9eb214fb7fa0346c"
       url: "https://pub.dev"
     source: hosted
-    version: "1.6.0"
+    version: "1.7.0"
   http_parser:
     dependency: transitive
     description:

@@ -8,6 +8,7 @@ import 'package:edmanagement/screens/login_screen.dart';
 import 'informasi_toko_screen.dart';
 import 'laporan_penjualan_screen.dart';
 import 'pengaturan_akun_screen.dart';
+import 'kelola_ongkir_screen.dart';
 
 // =====================================================
 // WARNA APLIKASI
@@ -590,6 +591,16 @@ class _TokoSayaScreenState extends State<TokoSayaScreen> {
                   ),
 
                   // INFORMASI TOKO
+                  // KELOLA ONGKIR
+                  _menuItem(
+                    icon: Icons.local_shipping_outlined,
+                    judul: 'Kelola Ongkir',
+                    deskripsi:
+                        'Atur tarif pengiriman berdasarkan desa/kelurahan',
+                    onTap: () {
+                      _bukaHalaman(const KelolaOngkirScreen());
+                    },
+                  ),
                   _menuItem(
                     icon: Icons.store_outlined,
                     judul: 'Informasi Toko',
