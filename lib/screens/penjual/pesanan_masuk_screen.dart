@@ -419,7 +419,7 @@ class _PesananMasukScreenState extends State<PesananMasukScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Bukti berhasil dikirim. Status pesanan sekarang Selesai.',
+            'Bukti berhasil dikirim. Status pesanan sekarang Dalam Pengiriman.',
           ),
           backgroundColor: hijau,
         ),

@@ -22,13 +22,15 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
   List<Map<String, dynamic>> _pesanan = [];
   Set<String> _reviewedItems = {};
 
-  // Menyimpan ID pesanan yang sedang diproses pembatalannya.
+  // ID pesanan yang sedang dibatalkan.
   final Set<String> _pesananSedangDibatalkan = {};
+
+  // ID pesanan yang sedang dikonfirmasi.
+  final Set<String> _pesananSedangDikonfirmasi = {};
 
   String _filterStatus = 'Semua';
 
-  // Menyimpan Future URL bukti agar tidak terus meminta signed URL
-  // setiap kali widget mengalami rebuild.
+  // Cache URL bukti pengiriman.
   final Map<String, Future<String?>> _buktiFutures = {};
 
   final List<String> _filters = [
@@ -49,6 +51,10 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     _muatPesanan();
   }
 
+  // ============================================================
+  // MEMUAT PESANAN
+  // ============================================================
+
   Future<void> _muatPesanan() async {
     if (mounted) {
       setState(() {
@@ -65,7 +71,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
         throw Exception('Silakan login terlebih dahulu.');
       }
 
-      // Mengambil pesanan sekaligus informasi bukti pengiriman.
       final response = await supabase
           .from('orders')
           .select(
@@ -116,7 +121,7 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
   }
 
   // ============================================================
-  // FITUR BARU: PEMBATALAN PESANAN PEMBELI
+  // PEMBATALAN PESANAN PEMBELI
   // ============================================================
 
   Future<void> _batalkanPesanan(Map<String, dynamic> order) async {
@@ -130,7 +135,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       return;
     }
 
-    // Pembatalan hanya diperbolehkan ketika status masih pending.
     if (status != 'pending') {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -142,7 +146,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       return;
     }
 
-    // Dialog konfirmasi pembatalan.
     final konfirmasi = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -200,10 +203,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     });
 
     try {
-      // Mengubah status hanya jika:
-      // 1. ID pesanan sesuai.
-      // 2. Pesanan milik pembeli yang sedang login.
-      // 3. Status pesanan masih pending.
       final response = await supabase
           .from('orders')
           .update({'status': 'cancelled'})
@@ -214,8 +213,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
 
       if (!mounted) return;
 
-      // Jika tidak ada baris yang berubah, kemungkinan status
-      // sudah berubah atau pembeli tidak memiliki akses.
       if (response.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -237,7 +234,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
         ),
       );
 
-      // Memuat ulang daftar pesanan setelah berhasil dibatalkan.
       await _muatPesanan();
     } catch (e) {
       if (!mounted) return;
@@ -252,6 +248,113 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
       if (mounted) {
         setState(() {
           _pesananSedangDibatalkan.remove(orderId);
+        });
+      }
+    }
+  }
+
+  // ============================================================
+  // KONFIRMASI PESANAN DITERIMA DAN PEMBAYARAN COD
+  // ============================================================
+
+  Future<void> _konfirmasiPesananDiterima(Map<String, dynamic> order) async {
+    final orderId = order['id']?.toString() ?? '';
+    final status = order['status']?.toString().toLowerCase() ?? '';
+
+    if (orderId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ID pesanan tidak ditemukan.')),
+      );
+      return;
+    }
+
+    if (status != 'shipped') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pesanan belum dikirim oleh penjual.')),
+      );
+      return;
+    }
+
+    final konfirmasi = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Text(
+            'Konfirmasi Pesanan Diterima?',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          content: const Text(
+            'Pastikan barang sudah kamu terima dan pembayaran COD '
+            'sudah diserahkan kepada penjual. Setelah dikonfirmasi, '
+            'pesanan akan dinyatakan selesai.',
+            style: TextStyle(fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, false);
+              },
+              child: const Text('Belum', style: TextStyle(color: Colors.grey)),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+              ),
+              child: const Text('Ya, Barang Diterima'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (konfirmasi != true || !mounted) return;
+
+    setState(() {
+      _pesananSedangDikonfirmasi.add(orderId);
+    });
+
+    try {
+      // Memanggil fungsi PostgreSQL melalui Supabase RPC.
+      await supabase.rpc(
+        'konfirmasi_pesanan_diterima',
+        params: {'p_order_id': orderId},
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pesanan berhasil diselesaikan. Pembayaran COD dikonfirmasi.',
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
+
+      await _muatPesanan();
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengonfirmasi pesanan: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _pesananSedangDikonfirmasi.remove(orderId);
         });
       }
     }
@@ -431,21 +534,19 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
   // BUKTI PENGIRIMAN
   // ============================================================
 
-  // Mengambil signed URL dari bucket private order-proofs.
   Future<String?> _ambilUrlBukti(String? path) async {
     if (path == null || path.isEmpty) {
       return null;
     }
 
     try {
-      // Jika yang tersimpan adalah URL lengkap, ambil path-nya.
       String filePath = path;
 
       if (path.startsWith('http')) {
         final uri = Uri.tryParse(path);
 
         if (uri != null) {
-          final marker = '/order-proofs/';
+          const marker = '/order-proofs/';
           final index = uri.path.indexOf(marker);
 
           if (index != -1) {
@@ -471,7 +572,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     return _buktiFutures.putIfAbsent(path, () => _ambilUrlBukti(path));
   }
 
-  // Menampilkan bukti foto yang diunggah oleh penjual.
   Widget _tampilkanBuktiPengiriman(Map<String, dynamic> order) {
     final proofPath = order['proof_url']?.toString() ?? '';
     final catatan = order['shipping_note']?.toString() ?? '';
@@ -615,6 +715,7 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
           ),
 
           const SizedBox(height: 8),
+
           const Text(
             'Ketuk foto untuk melihat lebih jelas.',
             style: TextStyle(color: Colors.grey, fontSize: 11),
@@ -688,7 +789,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
   // DATA ITEM DAN FILTER PESANAN
   // ============================================================
 
-  // Mengubah data items menjadi daftar produk.
   List<Map<String, dynamic>> _ambilItems(Map<String, dynamic> order) {
     final rawItems = order['items'];
 
@@ -702,7 +802,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
         .toList();
   }
 
-  // Filter pesanan berdasarkan status.
   List<Map<String, dynamic>> get _pesananTerfilter {
     if (_filterStatus == 'Semua') {
       return _pesanan;
@@ -743,6 +842,7 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
 
   Widget _ringkasanPesanan() {
     final selesai = _jumlahStatus(['completed']);
+
     final diproses = _jumlahStatus(['confirmed', 'processing', 'shipped']);
 
     return Row(
@@ -859,13 +959,16 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
     final items = _ambilItems(order);
 
     final status = order['status']?.toString() ?? 'pending';
+
     final isCompleted = status.toLowerCase() == 'completed';
     final isPending = status.toLowerCase() == 'pending';
+    final isShipped = status.toLowerCase() == 'shipped';
 
     final orderId = order['id']?.toString() ?? '';
 
-    // Memeriksa apakah pesanan sedang dibatalkan.
     final isCancelling = _pesananSedangDibatalkan.contains(orderId);
+
+    final isConfirming = _pesananSedangDikonfirmasi.contains(orderId);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 16),
@@ -880,7 +983,7 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header pesanan
+            // Header pesanan.
             Row(
               children: [
                 Container(
@@ -1064,7 +1167,7 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
 
             const Divider(height: 12),
 
-            // Alamat pembeli
+            // Alamat pembeli.
             const Row(
               children: [
                 Icon(Icons.location_on_outlined, size: 18, color: primaryColor),
@@ -1083,12 +1186,12 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
               style: const TextStyle(fontSize: 12, color: Colors.black87),
             ),
 
-            // Foto bukti pengiriman dan catatan dari penjual.
+            // Bukti pengiriman dan catatan penjual.
             _tampilkanBuktiPengiriman(order),
 
             const Divider(height: 24),
 
-            // Total pembayaran
+            // Total pembayaran.
             Row(
               children: [
                 const Expanded(
@@ -1108,10 +1211,41 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
               ],
             ),
 
-            // ==================================================
-            // TOMBOL BARU: BATALKAN PESANAN
-            // Hanya muncul jika status masih pending.
-            // ==================================================
+            // Tombol konfirmasi pesanan diterima.
+            if (isShipped) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: isConfirming
+                      ? null
+                      : () => _konfirmasiPesananDiterima(order),
+                  icon: isConfirming
+                      ? const SizedBox(
+                          width: 17,
+                          height: 17,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.check_circle_outline),
+                  label: Text(
+                    isConfirming ? 'Mengonfirmasi...' : 'Pesanan Diterima',
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+
+            // Tombol batalkan pesanan.
             if (isPending) ...[
               const SizedBox(height: 14),
               SizedBox(
@@ -1278,7 +1412,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(16),
                 children: [
-                  // Ringkasan pesanan
                   _ringkasanPesanan(),
 
                   const SizedBox(height: 22),
@@ -1290,7 +1423,6 @@ class _PesananSayaScreenState extends State<PesananSayaScreen> {
 
                   const SizedBox(height: 12),
 
-                  // Filter status
                   _filterPesanan(),
 
                   const SizedBox(height: 14),

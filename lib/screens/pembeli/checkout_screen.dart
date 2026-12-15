@@ -28,9 +28,22 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final TextEditingController _alamatController = TextEditingController();
 
   bool _isLoadingProfile = true;
+  bool _isLoadingShipping = false;
   bool _isProcessing = false;
   bool _isOpeningWhatsApp = false;
+
   String? _profileError;
+  String? _shippingError;
+
+  String _buyerVillageCode = '';
+  String _buyerVillageName = '';
+
+  // Menyimpan ongkir masing-masing penjual.
+  Map<String, int> _shippingBySeller = {};
+
+  // =========================================================
+  // INISIALISASI
+  // =========================================================
 
   @override
   void initState() {
@@ -45,6 +58,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _alamatController.dispose();
     super.dispose();
   }
+
+  // =========================================================
+  // HELPER
+  // =========================================================
 
   int _toInt(dynamic value) {
     if (value == null) return 0;
@@ -111,12 +128,50 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     return _itemUnitPrice(item) * _itemQuantity(item);
   }
 
-  // Mengambil ID penjual dari data produk.
   String _itemSellerId(Map<String, dynamic> item) {
     return (item['seller_id'] ?? item['sellerId'] ?? item['penjual_id'] ?? '')
         .toString()
         .trim();
   }
+
+  // Mengelompokkan produk berdasarkan penjual.
+  Map<String, List<Map<String, dynamic>>> _groupItemsBySeller() {
+    final Map<String, List<Map<String, dynamic>>> grouped = {};
+
+    for (final item in widget.orderItems) {
+      final sellerId = _itemSellerId(item);
+
+      if (sellerId.isEmpty) continue;
+
+      grouped.putIfAbsent(sellerId, () => []);
+      grouped[sellerId]!.add(item);
+    }
+
+    return grouped;
+  }
+
+  int get _shippingTotal {
+    return _shippingBySeller.values.fold(0, (total, value) => total + value);
+  }
+
+  int get _estimatedTotal {
+    return widget.totalPrice + _shippingTotal;
+  }
+
+  bool get _isShippingReady {
+    if (_isLoadingShipping || _shippingError != null) {
+      return false;
+    }
+
+    final sellerIds = _groupItemsBySeller().keys.toSet();
+
+    return sellerIds.isNotEmpty &&
+        sellerIds.every((id) => _shippingBySeller.containsKey(id));
+  }
+
+  // =========================================================
+  // MEMUAT PROFIL PEMBELI
+  // =========================================================
 
   Future<void> _loadBuyerProfile() async {
     final user = supabase.auth.currentUser;
@@ -134,7 +189,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     try {
       final response = await supabase
           .from('profiles')
-          .select('nama, no_handphone, alamat')
+          .select(
+            'nama, no_handphone, alamat, '
+            'village_code, village_name, '
+            'district_name, city_name, province_name',
+          )
           .eq('id', user.id)
           .maybeSingle();
 
@@ -154,20 +213,118 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _teleponController.text = (response['no_handphone'] ?? '').toString();
         _alamatController.text = (response['alamat'] ?? '').toString();
 
+        _buyerVillageCode = (response['village_code'] ?? '').toString().trim();
+
+        _buyerVillageName = (response['village_name'] ?? '').toString().trim();
+
         _isLoadingProfile = false;
         _profileError = null;
       });
+
+      // Setelah profil dimuat, ambil ongkir.
+      await _loadShippingRates();
     } catch (error) {
       if (!mounted) return;
 
       setState(() {
         _isLoadingProfile = false;
-        _profileError = 'Gagal mengambil profil pembeli.';
+        _profileError = 'Gagal mengambil profil pembeli: $error';
       });
 
       debugPrint('Gagal memuat profil checkout: $error');
     }
   }
+
+  // =========================================================
+  // MEMUAT ONGKIR OTOMATIS
+  // =========================================================
+
+  Future<void> _loadShippingRates() async {
+    if (!mounted) return;
+
+    setState(() {
+      _isLoadingShipping = true;
+      _shippingError = null;
+      _shippingBySeller = {};
+    });
+
+    try {
+      if (_buyerVillageCode.isEmpty) {
+        throw Exception(
+          'Alamat desa/kelurahan belum dipilih. '
+          'Silakan lengkapi alamat wilayah pada profil.',
+        );
+      }
+
+      final groupedItems = _groupItemsBySeller();
+
+      if (groupedItems.isEmpty) {
+        throw Exception('ID penjual produk tidak ditemukan.');
+      }
+
+      final Map<String, int> rates = {};
+      final List<String> missingRates = [];
+
+      for (final sellerId in groupedItems.keys) {
+        final response = await supabase
+            .from('seller_shipping_rates')
+            .select('shipping_cost, village_name')
+            .eq('seller_id', sellerId)
+            .eq('village_code', _buyerVillageCode)
+            .eq('is_active', true)
+            .maybeSingle();
+
+        if (response == null) {
+          final storeName = _itemStoreName(groupedItems[sellerId]!.first);
+
+          missingRates.add(storeName);
+          continue;
+        }
+
+        final shippingCost = _toInt(response['shipping_cost']);
+
+        if (shippingCost < 0) {
+          throw Exception('Tarif ongkir penjual tidak valid.');
+        }
+
+        rates[sellerId] = shippingCost;
+      }
+
+      if (missingRates.isNotEmpty) {
+        throw Exception(
+          'Tarif ongkir belum tersedia untuk: '
+          '${missingRates.join(', ')}. '
+          'Silakan hubungi penjual.',
+        );
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _shippingBySeller = rates;
+        _isLoadingShipping = false;
+        _shippingError = null;
+      });
+
+      debugPrint('ONGKIR PEMBELI: $_buyerVillageName');
+      debugPrint('DATA ONGKIR: $_shippingBySeller');
+      debugPrint('TOTAL ONGKIR: $_shippingTotal');
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _shippingBySeller = {};
+        _isLoadingShipping = false;
+        _shippingError = error.toString().replaceFirst('Exception: ', '');
+      });
+
+      debugPrint('GAGAL MEMUAT ONGKIR: $error');
+    }
+  }
+
+  // =========================================================
+  // SIMPAN ALAMAT
+  // =========================================================
 
   Future<void> _saveAddress({
     required String nama,
@@ -194,11 +351,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     });
   }
 
+  // =========================================================
+  // DIALOG UBAH ALAMAT
+  // =========================================================
+
   Future<void> _showEditAddressDialog() async {
     final namaController = TextEditingController(text: _namaController.text);
+
     final teleponController = TextEditingController(
       text: _teleponController.text,
     );
+
     final alamatController = TextEditingController(
       text: _alamatController.text,
     );
@@ -304,8 +467,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
                               Navigator.pop(dialogContext);
 
-                              if (!mounted) return;
-
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
                                   content: Text('Alamat berhasil diperbarui.'),
@@ -374,28 +535,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Kelompokkan produk berdasarkan seller_id.
-    final Map<String, List<Map<String, dynamic>>> groupedItems = {};
+    final groupedItems = _groupItemsBySeller();
 
-    for (final item in widget.orderItems) {
-      final sellerId = _itemSellerId(item);
-
-      if (sellerId.isEmpty) {
-        if (!mounted) return;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'ID penjual produk "${_itemName(item)}" tidak ditemukan. '
-              'Periksa data produk dan keranjang.',
-            ),
-          ),
-        );
-        return;
-      }
-
-      groupedItems.putIfAbsent(sellerId, () => []);
-      groupedItems[sellerId]!.add(item);
+    if (groupedItems.length !=
+        widget.orderItems.map(_itemSellerId).toSet().length) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ID penjual produk tidak ditemukan.')),
+      );
+      return;
     }
 
     setState(() {
@@ -405,7 +552,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     try {
       final List<Map<String, dynamic>> destinations = [];
 
-      // Cari nomor WhatsApp masing-masing penjual.
       for (final entry in groupedItems.entries) {
         final profile = await supabase
             .from('profiles')
@@ -413,15 +559,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             .eq('id', entry.key)
             .maybeSingle();
 
-        if (profile == null) {
-          continue;
-        }
+        if (profile == null) continue;
 
         final phone = (profile['no_handphone'] ?? '').toString().trim();
 
-        if (phone.isEmpty) {
-          continue;
-        }
+        if (phone.isEmpty) continue;
 
         destinations.add({
           'seller_id': entry.key,
@@ -438,20 +580,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           const SnackBar(
             content: Text(
               'Nomor WhatsApp penjual tidak ditemukan. '
-              'Periksa profil dan izin akses Supabase.',
+              'Periksa profil penjual.',
             ),
           ),
         );
         return;
       }
 
-      // Jika hanya satu penjual, langsung buka WhatsApp.
       if (destinations.length == 1) {
         await _launchSellerWhatsApp(destinations.first);
         return;
       }
 
-      // Jika banyak penjual, pembeli memilih penjual tujuan.
       await showDialog<void>(
         context: context,
         builder: (dialogContext) {
@@ -464,6 +604,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 itemCount: destinations.length,
                 itemBuilder: (context, index) {
                   final destination = destinations[index];
+
                   final items =
                       destination['items'] as List<Map<String, dynamic>>;
 
@@ -474,7 +615,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     trailing: Icon(Icons.chat, color: primaryColor),
                     onTap: () {
                       Navigator.pop(dialogContext);
-
                       _launchSellerWhatsApp(destination);
                     },
                   );
@@ -513,7 +653,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       '',
     );
 
-    // Normalisasi nomor Indonesia.
     if (phone.startsWith('0062')) {
       phone = phone.substring(2);
     } else if (phone.startsWith('0')) {
@@ -533,43 +672,57 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    final sellerId = destination['seller_id'].toString();
+
     final items = destination['items'] as List<Map<String, dynamic>>;
 
     final message = StringBuffer()
       ..writeln('Halo ${destination['seller_name']},')
       ..writeln()
-      ..writeln(
-        'Saya ingin memesan produk dari Marketplace UMKM ED Management.',
-      )
+      ..writeln('Saya ingin memesan produk dari Marketplace UMKM NAYORA.')
       ..writeln()
       ..writeln('Detail pesanan:')
       ..writeln('Nama pembeli: ${_namaController.text.trim()}')
       ..writeln('Telepon pembeli: ${_teleponController.text.trim()}')
       ..writeln('Alamat: ${_alamatController.text.trim()}')
+      ..writeln('Desa/Kelurahan: $_buyerVillageName')
       ..writeln();
 
-    var total = 0;
+    var subtotal = 0;
 
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
+
       final quantity = _itemQuantity(item);
       final unitPrice = _itemUnitPrice(item);
-      final subtotal = unitPrice * quantity;
+      final itemSubtotal = unitPrice * quantity;
 
-      total += subtotal;
+      subtotal += itemSubtotal;
 
       message
         ..writeln('${i + 1}. ${_itemName(item)}')
         ..writeln('   Varian: ${_itemVariant(item)}')
         ..writeln('   Harga satuan: ${formatRupiah(unitPrice)}')
         ..writeln('   Jumlah: $quantity')
-        ..writeln('   Subtotal: ${formatRupiah(subtotal)}')
+        ..writeln('   Subtotal: ${formatRupiah(itemSubtotal)}')
         ..writeln();
     }
 
+    final shipping = _shippingBySeller[sellerId];
+
     message
-      ..writeln('Total produk toko ini: ${formatRupiah(total)}')
-      ..writeln('Ongkos kirim: Rp0')
+      ..writeln('Total produk: ${formatRupiah(subtotal)}')
+      ..writeln(
+        'Ongkos kirim: ${shipping == null ? 'Belum tersedia' : formatRupiah(shipping)}',
+      );
+
+    if (shipping != null) {
+      message.writeln('Total sementara: ${formatRupiah(subtotal + shipping)}');
+    }
+
+    message
+      ..writeln()
+      ..writeln('Metode pembayaran: COD (Bayar di tempat)')
       ..writeln()
       ..writeln('Mohon konfirmasi ketersediaan produk. Terima kasih.');
 
@@ -712,6 +865,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 color: Colors.grey.shade700,
               ),
             ),
+            if (_buyerVillageName.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: primaryColor.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.map_outlined, size: 18, color: primaryColor),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Wilayah pengiriman: $_buyerVillageName',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: primaryColor,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -821,6 +1000,71 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   // =========================================================
+  // RINGKASAN ONGKIR PER PENJUAL
+  // =========================================================
+
+  Widget _buildShippingDetails() {
+    final groupedItems = _groupItemsBySeller();
+
+    return Column(
+      children: groupedItems.entries.map((entry) {
+        final sellerId = entry.key;
+        final items = entry.value;
+
+        final storeName = _itemStoreName(items.first);
+        final shipping = _shippingBySeller[sellerId];
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Ongkir $storeName',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    Text(
+                      '${items.length} jenis produk',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_isLoadingShipping)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else if (shipping != null)
+                Text(
+                  formatRupiah(shipping),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: primaryColor,
+                    fontWeight: FontWeight.w500,
+                  ),
+                )
+              else
+                Text(
+                  'Belum tersedia',
+                  style: TextStyle(fontSize: 12, color: Colors.red.shade700),
+                ),
+            ],
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  // =========================================================
   // RINGKASAN PEMBAYARAN
   // =========================================================
 
@@ -853,26 +1097,89 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
+          _buildShippingDetails(),
+          const Divider(height: 18),
           Row(
             children: [
               const Expanded(
-                child: Text('Ongkos kirim', style: TextStyle(fontSize: 13)),
+                child: Text(
+                  'Total ongkos kirim',
+                  style: TextStyle(fontSize: 13),
+                ),
               ),
-              Text('Rp0', style: TextStyle(fontSize: 13, color: primaryColor)),
+              Text(
+                _isLoadingShipping
+                    ? 'Menghitung...'
+                    : formatRupiah(_shippingTotal),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: primaryColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ],
           ),
+          if (_shippingError != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 18,
+                        color: Colors.red.shade700,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Ongkir belum tersedia',
+                          style: TextStyle(
+                            color: Colors.red.shade700,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    _shippingError!,
+                    style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    onPressed: _isLoadingShipping ? null : _loadShippingRates,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Coba hitung ulang'),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const Divider(height: 24),
           Row(
             children: [
               const Expanded(
                 child: Text(
-                  'Total Pembayaran',
+                  'Total Pembayaran COD',
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
               ),
               Text(
-                formatRupiah(widget.totalPrice),
+                _isLoadingShipping
+                    ? 'Menghitung...'
+                    : formatRupiah(_estimatedTotal),
                 style: TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w700,
@@ -881,29 +1188,42 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: primaryColor.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.payments_outlined, color: primaryColor, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Metode pembayaran: COD (Bayar di tempat)',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: primaryColor,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
   // =========================================================
-  // BUAT PESANAN LAMA - TETAP DIPERTAHANKAN
-  // =========================================================
-
-  // =========================================================
-  // BUAT PESANAN - REVISI: SIMPAN KE SUPABASE
+  // BUAT PESANAN KE SUPABASE
   // =========================================================
 
   Future<void> _buatPesanan() async {
-    debugPrint('CHECKOUT 1: Fungsi _buatPesanan dimulai');
+    if (_isProcessing) return;
 
-    // Mencegah pesanan dikirim berulang kali.
-    if (_isProcessing) {
-      debugPrint('CHECKOUT: Proses pesanan masih berjalan.');
-      return;
-    }
-
-    // Validasi profil pembeli.
     if (_isLoadingProfile || _profileError != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -913,7 +1233,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Validasi keranjang.
     if (widget.orderItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Tidak ada produk untuk dipesan.')),
@@ -921,7 +1240,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Validasi nama, telepon, dan alamat.
+    if (_buyerVillageCode.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pilih desa/kelurahan pada alamat pembeli terlebih dahulu.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (!_isShippingReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isLoadingShipping
+                ? 'Mohon tunggu, ongkir sedang dihitung.'
+                : _shippingError ?? 'Tarif ongkir belum tersedia.',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
     final nama = _namaController.text.trim();
     final telepon = _teleponController.text.trim();
     final alamat = _alamatController.text.trim();
@@ -935,7 +1278,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
-    // Pastikan pembeli sudah login.
     final user = supabase.auth.currentUser;
 
     if (user == null) {
@@ -952,48 +1294,42 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     });
 
     try {
-      debugPrint('CHECKOUT 2: Menyiapkan data pesanan');
-
-      // Siapkan data produk untuk fungsi RPC Supabase.
       final List<Map<String, dynamic>> items = [];
-
-      debugPrint('DATA ORDER ITEMS: ${widget.orderItems}');
 
       for (final item in widget.orderItems) {
         final sellerId = _itemSellerId(item);
 
         if (sellerId.isEmpty) {
           throw Exception(
-            'ID penjual produk "${_itemName(item)}" tidak ditemukan. '
-            'Periksa data produk dan keranjang.',
+            'ID penjual produk "${_itemName(item)}" tidak ditemukan.',
           );
         }
 
         final quantity = _itemQuantity(item);
         final unitPrice = _itemUnitPrice(item);
 
+        if (quantity < 1) {
+          throw Exception('Jumlah produk "${_itemName(item)}" tidak valid.');
+        }
+
         if (unitPrice <= 0) {
           throw Exception('Harga produk "${_itemName(item)}" tidak valid.');
         }
 
-        // Pertahankan ID produk jika tersedia di data keranjang.
         final productId =
             item['product_id'] ??
             item['productId'] ??
             item['produk_id'] ??
             item['id_produk'] ??
             item['id'];
-        // TAMBAHAN: periksa ID sebelum dikirim ke Supabase.
-        debugPrint('ID PRODUK YANG DIKIRIM: $productId');
-        debugPrint('ID PENJUAL YANG DIKIRIM: $sellerId');
 
-        if (unitPrice <= 0) {
-          throw Exception('Harga produk "${_itemName(item)}" tidak valid.');
+        if (productId == null || productId.toString().trim().isEmpty) {
+          throw Exception('ID produk "${_itemName(item)}" tidak ditemukan.');
         }
 
         items.add({
           'seller_id': sellerId,
-          'product_id': productId,
+          'product_id': productId.toString(),
           'name': _itemName(item),
           'variant': _itemVariant(item),
           'quantity': quantity,
@@ -1002,9 +1338,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         });
       }
 
-      debugPrint('CHECKOUT 3: Mengirim ${items.length} item ke Supabase');
+      debugPrint('CHECKOUT: Mengirim data pesanan.');
+      debugPrint('JUMLAH PRODUK: ${items.length}');
+      debugPrint('KODE DESA PEMBELI: $_buyerVillageCode');
+      debugPrint('TOTAL ONGKIR PREVIEW: $_shippingTotal');
 
-      // Simpan pesanan melalui fungsi SQL buat_pesanan.
+      // Ongkir dihitung ulang oleh SQL berdasarkan database.
       final response = await supabase.rpc(
         'buat_pesanan',
         params: {
@@ -1015,26 +1354,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         },
       );
 
-      debugPrint('CHECKOUT 4: Respons Supabase = $response');
+      debugPrint('RESPONS SUPABASE: $response');
 
-      // Fungsi SQL harus mengembalikan ID pesanan.
       if (response is! List || response.isEmpty) {
         throw Exception(
           'Pesanan belum dapat dikonfirmasi. '
-          'Periksa fungsi SQL buat_pesanan di Supabase.',
+          'Periksa fungsi SQL buat_pesanan.',
         );
       }
 
       final orderIds = response.map((id) => id.toString()).toList();
 
-      debugPrint(
-        'CHECKOUT 5: Pesanan berhasil disimpan. '
-        'ID pesanan = $orderIds',
-      );
+      debugPrint('PESANAN BERHASIL: $orderIds');
 
       if (!mounted) return;
 
-      // Buka halaman sukses hanya setelah RPC berhasil.
       await Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -1042,10 +1376,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ),
       );
     } on PostgrestException catch (error) {
-      debugPrint('CHECKOUT ERROR SUPABASE: ${error.message}');
-      debugPrint('CHECKOUT ERROR CODE: ${error.code}');
-      debugPrint('CHECKOUT ERROR DETAILS: ${error.details}');
-      debugPrint('CHECKOUT ERROR HINT: ${error.hint}');
+      debugPrint('ERROR SUPABASE: ${error.message}');
+      debugPrint('ERROR CODE: ${error.code}');
+      debugPrint('ERROR DETAILS: ${error.details}');
 
       if (!mounted) return;
 
@@ -1057,7 +1390,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       );
     } catch (error, stackTrace) {
       debugPrint('CHECKOUT ERROR: $error');
-      debugPrint('CHECKOUT STACKTRACE: $stackTrace');
+      debugPrint('STACKTRACE: $stackTrace');
 
       if (!mounted) return;
 
@@ -1127,7 +1460,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Tombol WhatsApp baru.
               SizedBox(
                 width: double.infinity,
                 height: 46,
@@ -1157,8 +1489,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-
-              // Bagian total dan tombol lama tetap ada.
               Row(
                 children: [
                   Expanded(
@@ -1167,7 +1497,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Total Pembayaran',
+                          'Total Pembayaran COD',
                           style: TextStyle(
                             fontSize: 12,
                             color: Colors.grey.shade600,
@@ -1175,7 +1505,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          formatRupiah(widget.totalPrice),
+                          _isLoadingShipping
+                              ? 'Menghitung...'
+                              : formatRupiah(_estimatedTotal),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
@@ -1190,7 +1522,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     child: SizedBox(
                       height: 48,
                       child: ElevatedButton(
-                        onPressed: _isProcessing ? null : _buatPesanan,
+                        onPressed:
+                            (_isProcessing ||
+                                !_isShippingReady ||
+                                _isLoadingProfile)
+                            ? null
+                            : _buatPesanan,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
                           foregroundColor: Colors.white,

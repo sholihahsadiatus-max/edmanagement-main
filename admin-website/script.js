@@ -1,7 +1,8 @@
 
-/* ==================================================
-   KONEKSI SUPABASE ED MANAGEMENT
-================================================== */
+/* =========================================================
+   NAYORA ADMIN PANEL
+   Supabase Connection
+========================================================= */
 
 const SUPABASE_URL =
   "https://cqzzrxeukcxkstdxfeiy.supabase.co";
@@ -14,42 +15,46 @@ const supabaseClient = window.supabase.createClient(
   SUPABASE_PUBLISHABLE_KEY
 );
 
-/* ==================================================
+/* =========================================================
    ELEMENT HTML
-================================================== */
+========================================================= */
 
-const pageContent = document.getElementById("pageContent");
-const pageTitle = document.getElementById("pageTitle");
-const pageDescription = document.getElementById("pageDescription");
-const breadcrumbTitle = document.getElementById("breadcrumbTitle");
-const approvalBadge = document.getElementById("approvalBadge");
-const toast = document.getElementById("toast");
+const $ = (id) => document.getElementById(id);
 
-const loginPage = document.getElementById("loginPage");
-const adminApp = document.getElementById("adminApp");
-const loginForm = document.getElementById("loginForm");
-const loginMessage = document.getElementById("loginMessage");
-const loginButton = document.getElementById("loginBtn");
+const pageContent = $("pageContent");
+const pageTitle = $("pageTitle");
+const pageDescription = $("pageDescription");
+const breadcrumbTitle = $("breadcrumbTitle");
+const approvalBadge = $("approvalBadge");
+const toast = $("toast");
+
+const loginPage = $("loginPage");
+const adminApp = $("adminApp");
+const loginForm = $("loginForm");
+const loginMessage = $("loginMessage");
+const loginButton = $("loginBtn");
 
 let currentPage = "dashboard";
-
-let profiles = [];
-let sellers = [];
-let buyers = [];
-let products = [];
-let orders = [];
-
 let currentAdmin = null;
 let isLoading = false;
 
-/* ==================================================
+let profiles = [];
+let buyers = [];
+let sellers = [];
+let products = [];
+let orders = [];
+let complaints = [];
+let commissions = [];
+let settlements = [];
+
+/* =========================================================
    INFORMASI HALAMAN
-================================================== */
+========================================================= */
 
 const pageInfo = {
   dashboard: [
     "Dashboard",
-    "Pantau aktivitas marketplace ED Management."
+    "Pantau aktivitas marketplace NAYORA."
   ],
   approvals: [
     "Persetujuan Penjual",
@@ -61,25 +66,37 @@ const pageInfo = {
   ],
   sellers: [
     "Data Penjual",
-    "Daftar penjual beserta status pendaftarannya."
+    "Daftar penjual beserta status pendaftaran."
   ],
   products: [
-    "Data Produk",
+    "Manajemen Produk",
     "Pantau produk yang tersedia di marketplace."
   ],
   orders: [
-    "Data Pesanan",
-    "Pantau pesanan dari pembeli."
+    "Manajemen Pesanan",
+    "Pantau transaksi dan pesanan COD."
+  ],
+  complaints: [
+    "Pengaduan",
+    "Periksa dan tangani laporan dari pengguna."
   ],
   reports: [
-    "Laporan Penjualan",
-    "Ringkasan transaksi berdasarkan data Supabase."
+    "Laporan Platform",
+    "Ringkasan transaksi, subtotal produk, dan ongkir."
+  ],
+  revenue: [
+    "Pendapatan Platform",
+    "Pantau pendapatan biaya layanan NAYORA sebesar 3%."
+  ],
+  settlements: [
+    "Setoran Biaya Layanan",
+    "Catat pembayaran biaya layanan dari penjual."
   ]
 };
 
-/* ==================================================
+/* =========================================================
    UTILITAS
-================================================== */
+========================================================= */
 
 function escapeHTML(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -123,6 +140,19 @@ function formatDate(value) {
   }).format(date);
 }
 
+function formatDateTime(value) {
+  if (!value) return "-";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return "-";
+
+  return new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short"
+  }).format(date);
+}
+
 function showToast(message) {
   if (!toast) {
     console.log(message);
@@ -139,28 +169,25 @@ function showToast(message) {
   }, 3000);
 }
 
-function statusBadge(status) {
-  const normalized = String(status || "").toLowerCase();
-
-  let label = status || "Tidak diketahui";
-  let className = "status-pending";
-
-  if (
-    ["approved", "disetujui", "aktif", "completed",
-      "selesai", "confirmed", "processing"].includes(normalized)
-  ) {
-    className = "status-approved";
-  } else if (
-    ["rejected", "ditolak", "nonaktif", "cancelled",
-      "dibatalkan"].includes(normalized)
-  ) {
-    className = "status-rejected";
+function showLoading(message = "Memuat data...") {
+  pageContent.innerHTML = `
+    <section class="panel">
+      <div class="empty-state">${escapeHTML(message)}</div>
+    </section>`;
+}
+function renderLucideIcons() {
+  if (window.lucide) {
+    lucide.createIcons();
   }
+}
 
+function emptyRow(columns, message = "Belum ada data.") {
   return `
-    <span class="status ${className}">
-      ${escapeHTML(label)}
-    </span>`;
+    <tr>
+      <td colspan="${columns}" class="empty-state">
+        ${escapeHTML(message)}
+      </td>
+    </tr>`;
 }
 
 function personCell(name, email) {
@@ -176,21 +203,73 @@ function personCell(name, email) {
     </div>`;
 }
 
-function showLoading(message = "Memuat data...") {
-  pageContent.innerHTML = `
-    <section class="panel">
-      <div class="empty-state">${escapeHTML(message)}</div>
-    </section>`;
+function statusBadge(status) {
+  const value = String(status || "").toLowerCase();
+
+  let label = status || "Tidak diketahui";
+  let className = "status-pending";
+
+  if ([
+    "approved",
+    "disetujui",
+    "completed",
+    "selesai",
+    "paid",
+    "resolved",
+    "in_review",
+    "confirmed",
+    "processing",
+    "shipped"
+  ].includes(value)) {
+    className = "status-approved";
+  } else if ([
+    "rejected",
+    "ditolak",
+    "cancelled",
+    "dibatalkan"
+  ].includes(value)) {
+    className = "status-rejected";
+  }
+
+  const labels = {
+    pending: "Menunggu",
+    approved: "Disetujui",
+    rejected: "Ditolak",
+    completed: "Selesai",
+    cancelled: "Dibatalkan",
+    confirmed: "Dikonfirmasi",
+    processing: "Diproses",
+    shipped: "Dalam Pengiriman",
+    unpaid: "Belum Disetorkan",
+    paid: "Sudah Disetorkan",
+    new: "Baru",
+    in_review: "Sedang Ditinjau",
+    resolved: "Selesai",
+    rejected_complaint: "Ditolak"
+  };
+
+  label = labels[value] || label;
+
+  return `
+    <span class="status ${className}">
+      ${escapeHTML(label)}
+    </span>`;
 }
 
-/* ==================================================
-   STATUS PENJUAL
-================================================== */
+function statCard(title, number, icon, note) {
+  return `
+    <article class="stat-card">
+      <div class="stat-top">
+        <span class="stat-title">${escapeHTML(title)}</span>
+        <span class="stat-icon">${icon}</span>
+      </div>
+      <div class="stat-number">${number}</div>
+      <div class="stat-note">${escapeHTML(note)}</div>
+    </article>`;
+}
 
 function getSellerStatus(profile) {
-  const status = String(
-    profile.seller_status || ""
-  ).toLowerCase();
+  const status = String(profile.seller_status || "").toLowerCase();
 
   if (status === "approved") return "Disetujui";
   if (status === "rejected") return "Ditolak";
@@ -198,20 +277,8 @@ function getSellerStatus(profile) {
   return "Menunggu";
 }
 
-function mapSeller(profile) {
-  return {
-    id: profile.id,
-    name: profile.nama || "Tanpa nama",
-    email: profile.email || "",
-    date: formatDate(profile.created_at),
-    status: getSellerStatus(profile)
-  };
-}
-
 function getPendingCount() {
-  return sellers.filter(
-    seller => seller.status === "Menunggu"
-  ).length;
+  return sellers.filter(s => s.status === "Menunggu").length;
 }
 
 function updateApprovalBadge() {
@@ -224,9 +291,9 @@ function updateApprovalBadge() {
     count > 0 ? "inline-block" : "none";
 }
 
-/* ==================================================
+/* =========================================================
    AUTENTIKASI ADMIN
-================================================== */
+========================================================= */
 
 function showLogin(message = "") {
   loginPage.hidden = false;
@@ -272,25 +339,27 @@ async function verifyAdmin() {
 
   if (profileError) {
     console.error(profileError);
-    showLogin(
-      "Profil tidak dapat dibaca. Periksa RLS profiles."
-    );
+    showLogin("Profil Admin tidak dapat dibaca.");
     return false;
   }
 
   if (!profile || profile.role !== "admin") {
     await supabaseClient.auth.signOut();
-    showLogin("Akun ini tidak memiliki akses admin.");
+    showLogin("Akun ini tidak memiliki akses Admin.");
     return false;
   }
 
   currentAdmin = profile;
 
-  document.getElementById("adminName").textContent =
-    profile.nama || "Administrator";
+  if ($("adminName")) {
+    $("adminName").textContent =
+      profile.nama || "Administrator";
+  }
 
-  document.getElementById("adminEmailLabel").textContent =
-    profile.email || user.email || "";
+  if ($("adminEmailLabel")) {
+    $("adminEmailLabel").textContent =
+      profile.email || user.email || "";
+  }
 
   showAdmin();
 
@@ -303,20 +372,15 @@ async function verifyAdmin() {
   return true;
 }
 
-/* ==================================================
-   LOGIN ADMIN
-================================================== */
+/* =========================================================
+   LOGIN
+========================================================= */
 
-loginForm.addEventListener("submit", async event => {
+loginForm?.addEventListener("submit", async event => {
   event.preventDefault();
 
-  const email = document
-    .getElementById("adminEmail")
-    .value.trim();
-
-  const password = document
-    .getElementById("adminPassword")
-    .value;
+  const email = $("adminEmail").value.trim();
+  const password = $("adminPassword").value;
 
   loginButton.disabled = true;
   loginMessage.textContent = "";
@@ -328,27 +392,31 @@ loginForm.addEventListener("submit", async event => {
         password
       });
 
-    if (error) throw error;
+    if (error) {
+  console.error("DETAIL ERROR SETORAN:", error);
+  showToast("Gagal menyimpan: " + error.message);
+  return;
+}
+
+console.log("HASIL RPC SETORAN:", data);
 
     const allowed = await verifyAdmin();
 
     if (allowed) {
       renderPage("dashboard");
-      showToast("Login admin berhasil.");
+      showToast("Login Admin NAYORA berhasil.");
     }
   } catch (error) {
     console.error(error);
-    showLogin(
-      error.message || "Email atau password tidak sesuai."
-    );
+    showLogin(error.message || "Login gagal.");
   } finally {
     loginButton.disabled = false;
   }
 });
 
-/* ==================================================
-   MEMBACA DATA PROFILES
-================================================== */
+/* =========================================================
+   MEMUAT PROFILES
+========================================================= */
 
 async function loadProfiles() {
   const { data, error } = await supabaseClient
@@ -357,33 +425,39 @@ async function loadProfiles() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Gagal membaca profiles:", error);
+    console.error("Profiles:", error);
     return false;
   }
 
   profiles = data || [];
 
   buyers = profiles
-    .filter(profile => profile.role === "buyer")
-    .map(profile => ({
-      id: profile.id,
-      name: profile.nama || "Tanpa nama",
-      email: profile.email || "",
-      date: formatDate(profile.created_at)
+    .filter(p => p.role === "buyer")
+    .map(p => ({
+      id: p.id,
+      name: p.nama || "Tanpa nama",
+      email: p.email || "",
+      date: formatDate(p.created_at)
     }));
 
   sellers = profiles
-    .filter(profile => profile.role === "seller")
-    .map(mapSeller);
+    .filter(p => p.role === "seller")
+    .map(p => ({
+      id: p.id,
+      name: p.nama || "Tanpa nama",
+      email: p.email || "",
+      date: formatDate(p.created_at),
+      status: getSellerStatus(p)
+    }));
 
   updateApprovalBadge();
 
   return true;
 }
 
-/* ==================================================
-   MEMBACA DATA PRODUCTS
-================================================== */
+/* =========================================================
+   MEMUAT PRODUCTS
+========================================================= */
 
 async function loadProducts() {
   const { data, error } = await supabaseClient
@@ -401,13 +475,13 @@ async function loadProducts() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Gagal membaca products:", error);
+    console.error("Products:", error);
     return false;
   }
 
   products = (data || []).map(product => {
     const seller = sellers.find(
-      item => item.id === product.seller_id
+      s => s.id === product.seller_id
     );
 
     return {
@@ -419,9 +493,9 @@ async function loadProducts() {
   return true;
 }
 
-/* ==================================================
-   MEMBACA DATA ORDERS
-================================================== */
+/* =========================================================
+   MEMUAT ORDERS
+========================================================= */
 
 async function loadOrders() {
   const { data, error } = await supabaseClient
@@ -429,9 +503,17 @@ async function loadOrders() {
     .select(`
       id,
       buyer_id,
+      seller_id,
       buyer_name,
       delivery_address,
       total_amount,
+      subtotal_amount,
+      shipping_cost,
+      commission_rate,
+      commission_amount,
+      seller_amount,
+      payment_method,
+      payment_status,
       status,
       items,
       created_at
@@ -439,7 +521,7 @@ async function loadOrders() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Gagal membaca orders:", error);
+    console.error("Orders:", error);
     return false;
   }
 
@@ -449,7 +531,7 @@ async function loadOrders() {
       : [];
 
     const productNames = items
-      .map(item => item.name || "Produk")
+      .map(item => item.name || item.nama_produk || "Produk")
       .join(", ");
 
     return {
@@ -458,16 +540,143 @@ async function loadOrders() {
       buyer_display:
         order.buyer_name ||
         buyers.find(b => b.id === order.buyer_id)?.name ||
-        "Pembeli"
+        "Pembeli",
+      seller_display:
+        sellers.find(s => s.id === order.seller_id)?.name ||
+        "Penjual"
     };
   });
 
   return true;
 }
 
-/* ==================================================
+/* =========================================================
+   MEMUAT PENGADUAN
+========================================================= */
+
+async function loadComplaints() {
+  const { data, error } = await supabaseClient
+    .from("complaints")
+    .select(`
+      id,
+      order_id,
+      reporter_id,
+      reporter_role,
+      seller_id,
+      category,
+      subject,
+      description,
+      status,
+      admin_note,
+      handled_by,
+      handled_at,
+      created_at,
+      updated_at
+    `)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Complaints:", error);
+    return false;
+  }
+
+  complaints = (data || []).map(item => {
+    const reporter = profiles.find(
+      p => p.id === item.reporter_id
+    );
+
+    return {
+      ...item,
+      reporter_name: reporter?.nama || "Pengguna",
+      reporter_email: reporter?.email || "-"
+    };
+  });
+
+  return true;
+}
+
+/* =========================================================
+   MEMUAT PENDAPATAN PLATFORM
+========================================================= */
+
+async function loadCommissions() {
+  const { data, error } = await supabaseClient
+    .from("seller_commissions")
+    .select(`
+      id,
+      order_id,
+      seller_id,
+      subtotal_amount,
+      commission_rate,
+      commission_amount,
+      period_month,
+      settlement_id,
+      status,
+      created_at
+    `)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Seller commissions:", error);
+    return false;
+  }
+
+  commissions = (data || []).map(item => {
+    const seller = sellers.find(
+      s => s.id === item.seller_id
+    );
+
+    return {
+      ...item,
+      seller_name: seller?.name || "Penjual"
+    };
+  });
+
+  return true;
+}
+
+/* =========================================================
+   MEMUAT RIWAYAT SETORAN
+========================================================= */
+
+async function loadSettlements() {
+  const { data, error } = await supabaseClient
+    .from("seller_commission_settlements")
+    .select(`
+      id,
+      seller_id,
+      amount,
+      commission_count,
+      payment_reference,
+      notes,
+      received_at,
+      recorded_by,
+      created_at
+    `)
+    .order("received_at", { ascending: false });
+
+  if (error) {
+    console.error("Settlements:", error);
+    return false;
+  }
+
+  settlements = (data || []).map(item => {
+    const seller = sellers.find(
+      s => s.id === item.seller_id
+    );
+
+    return {
+      ...item,
+      seller_name: seller?.name || "Penjual"
+    };
+  });
+
+  return true;
+}
+
+/* =========================================================
    MEMUAT SEMUA DATA
-================================================== */
+========================================================= */
 
 async function loadAllData() {
   if (isLoading) return false;
@@ -475,55 +684,51 @@ async function loadAllData() {
   isLoading = true;
 
   try {
-    const profileLoaded = await loadProfiles();
+    const resultProfiles = await loadProfiles();
+    if (!resultProfiles) return false;
 
-    if (!profileLoaded) return false;
+    const results = await Promise.all([
+      loadProducts(),
+      loadOrders(),
+      loadComplaints(),
+      loadCommissions(),
+      loadSettlements()
+    ]);
 
-    // Products membutuhkan daftar penjual.
-    const productLoaded = await loadProducts();
+    console.log("Data NAYORA berhasil diperiksa:", {
+      buyers: buyers.length,
+      sellers: sellers.length,
+      products: products.length,
+      orders: orders.length,
+      complaints: complaints.length,
+      commissions: commissions.length,
+      settlements: settlements.length
+    });
 
-    // Orders membutuhkan daftar pembeli.
-    const orderLoaded = await loadOrders();
-
-    console.log("Jumlah pembeli:", buyers.length);
-    console.log("Jumlah penjual:", sellers.length);
-    console.log("Jumlah produk:", products.length);
-    console.log("Jumlah pesanan:", orders.length);
-
-    return productLoaded && orderLoaded;
+    return results.every(Boolean);
   } finally {
     isLoading = false;
   }
 }
 
-/* ==================================================
-   KARTU STATISTIK
-================================================== */
-
-function statCard(title, number, icon, note) {
-  return `
-    <article class="stat-card">
-      <div class="stat-top">
-        <span class="stat-title">${escapeHTML(title)}</span>
-        <span class="stat-icon">${icon}</span>
-      </div>
-
-      <div class="stat-number">${number}</div>
-
-      <div class="stat-note">${escapeHTML(note)}</div>
-    </article>`;
-}
-
-/* ==================================================
+/* =========================================================
    DASHBOARD
-================================================== */
+========================================================= */
 
 function renderDashboard() {
-  const approvedSellers = sellers.filter(
-    seller => seller.status === "Disetujui"
+  const approved = sellers.filter(
+    s => s.status === "Disetujui"
   ).length;
 
-  const pendingSellers = getPendingCount();
+  const pending = getPendingCount();
+
+  const newComplaints = complaints.filter(
+    c => c.status === "new"
+  ).length;
+
+  const unpaid = commissions
+    .filter(c => c.status === "unpaid")
+    .reduce((sum, c) => sum + Number(c.commission_amount || 0), 0);
 
   pageContent.innerHTML = `
     <div class="stats-grid">
@@ -532,12 +737,12 @@ function renderDashboard() {
         "Total Pembeli",
         buyers.length,
         "♙",
-        "Data dari Supabase"
+        "Akun pembeli"
       )}
 
       ${statCard(
         "Penjual Disetujui",
-        approvedSellers,
+        approved,
         "♧",
         "Penjual aktif"
       )}
@@ -553,20 +758,59 @@ function renderDashboard() {
         "Total Pesanan",
         orders.length,
         "▤",
-        "Pesanan marketplace"
+        "Seluruh pesanan"
       )}
 
+      ${statCard(
+        "Pengaduan Baru",
+        newComplaints,
+        "!",
+        "Perlu diperiksa"
+      )}
+
+      ${statCard(
+        "Biaya Layanan Belum Disetor",
+        rupiah(unpaid),
+        "Rp",
+        "Tagihan kepada penjual"
+      )}
+
+    </div>
+
+    <div class="quick-grid">
+      <div class="quick-card">
+        <h3>Persetujuan Penjual</h3>
+        <p>${pending} pendaftaran menunggu pemeriksaan.</p>
+        <button class="btn btn-primary" data-page="approvals">
+          Periksa Penjual
+        </button>
+      </div>
+
+      <div class="quick-card">
+        <h3>Pengaduan Pengguna</h3>
+        <p>${newComplaints} pengaduan baru perlu diperiksa.</p>
+        <button class="btn btn-light" data-page="complaints">
+          Buka Pengaduan
+        </button>
+      </div>
+
+      <div class="quick-card">
+        <h3>Pendapatan Platform</h3>
+        <p>Pantau biaya layanan sebesar 3% dari subtotal produk.</p>
+        <button class="btn btn-light" data-page="revenue">
+          Lihat Pendapatan
+        </button>
+      </div>
     </div>
 
     <section class="panel">
       <div class="panel-header">
         <div>
           <h2>Pendaftaran Penjual Terbaru</h2>
-          <p>Data penjual dari Supabase.</p>
+          <p>Penjual yang masih menunggu persetujuan.</p>
         </div>
-
         <button class="btn btn-primary" data-page="approvals">
-          Lihat Semua →
+          Lihat Semua
         </button>
       </div>
 
@@ -574,13 +818,11 @@ function renderDashboard() {
         <table>
           <thead>
             <tr>
-              <th>CALON PENJUAL</th>
-              <th>TANGGAL DAFTAR</th>
+              <th>PENJUAL</th>
+              <th>TANGGAL</th>
               <th>STATUS</th>
-              <th>TINDAKAN</th>
             </tr>
           </thead>
-
           <tbody>
             ${
               sellers
@@ -591,53 +833,18 @@ function renderDashboard() {
                     <td>${personCell(s.name, s.email)}</td>
                     <td>${escapeHTML(s.date)}</td>
                     <td>${statusBadge(s.status)}</td>
-                    <td>
-                      <button class="btn btn-light"
-                        data-page="approvals">
-                        Periksa
-                      </button>
-                    </td>
                   </tr>
-                `).join("")
-              ||
-              `<tr>
-                <td colspan="4" class="empty-state">
-                  Tidak ada pendaftaran yang menunggu.
-                </td>
-              </tr>`
+                `).join("") || emptyRow(3)
             }
           </tbody>
         </table>
       </div>
-
-      <div class="panel-footer">
-        <span>${pendingSellers} menunggu persetujuan</span>
-        <span>Data Supabase</span>
-      </div>
-    </section>
-
-    <div class="quick-grid">
-      <div class="quick-card">
-        <h3>Persetujuan Penjual</h3>
-        <p>Periksa pendaftaran penjual sebelum memberikan akses berjualan.</p>
-        <button class="btn btn-primary" data-page="approvals">
-          Buka Persetujuan
-        </button>
-      </div>
-
-      <div class="quick-card">
-        <h3>Data Marketplace</h3>
-        <p>Lihat data pembeli dan penjual.</p>
-        <button class="btn btn-light" data-page="buyers">
-          Lihat Pembeli
-        </button>
-      </div>
-    </div>`;
+    </section>`;
 }
 
-/* ==================================================
+/* =========================================================
    PERSETUJUAN PENJUAL
-================================================== */
+========================================================= */
 
 function renderApprovals() {
   pageContent.innerHTML = `
@@ -645,15 +852,13 @@ function renderApprovals() {
       <div class="panel-header">
         <div>
           <h2>Daftar Pendaftaran Penjual</h2>
-          <p>Persetujuan diperbarui ke Supabase.</p>
+          <p>Periksa dan tentukan status pendaftaran.</p>
         </div>
-
         <div class="panel-actions">
-          <input id="searchInput"
+          <input id="sellerSearch"
             class="search-input"
             placeholder="Cari nama atau email...">
-
-          <select id="statusFilter" class="filter-select">
+          <select id="sellerFilter" class="filter-select">
             <option value="Semua">Semua Status</option>
             <option value="Menunggu">Menunggu</option>
             <option value="Disetujui">Disetujui</option>
@@ -666,58 +871,49 @@ function renderApprovals() {
         <table>
           <thead>
             <tr>
-              <th>CALON PENJUAL</th>
+              <th>PENJUAL</th>
               <th>TANGGAL DAFTAR</th>
               <th>STATUS</th>
               <th>TINDAKAN</th>
             </tr>
           </thead>
-
           <tbody id="sellerTableBody"></tbody>
         </table>
       </div>
-
-      <div class="panel-footer">
-        <span id="sellerCount"></span>
-        <span>Data Supabase</span>
-      </div>
     </section>`;
 
-  const searchInput = document.getElementById("searchInput");
-  const statusFilter = document.getElementById("statusFilter");
+  const search = $("sellerSearch");
+  const filter = $("sellerFilter");
 
   function updateTable() {
-    const query = searchInput.value.toLowerCase().trim();
-    const filter = statusFilter.value;
+    const query = search.value.toLowerCase().trim();
 
-    const filtered = sellers.filter(seller => {
-      const text =
-        `${seller.name} ${seller.email}`.toLowerCase();
+    const filtered = sellers.filter(s => {
+      const text = `${s.name} ${s.email}`.toLowerCase();
 
       return text.includes(query) &&
-        (filter === "Semua" || seller.status === filter);
+        (filter.value === "Semua" || s.status === filter.value);
     });
 
-    document.getElementById("sellerTableBody").innerHTML =
-      filtered.map(seller => `
+    $("sellerTableBody").innerHTML =
+      filtered.map(s => `
         <tr>
-          <td>${personCell(seller.name, seller.email)}</td>
-          <td>${escapeHTML(seller.date)}</td>
-          <td>${statusBadge(seller.status)}</td>
+          <td>${personCell(s.name, s.email)}</td>
+          <td>${escapeHTML(s.date)}</td>
+          <td>${statusBadge(s.status)}</td>
           <td>
             ${
-              seller.status === "Menunggu"
+              s.status === "Menunggu"
                 ? `
                   <div class="actions">
                     <button class="btn btn-success"
                       data-action="approve"
-                      data-id="${escapeHTML(seller.id)}">
+                      data-id="${escapeHTML(s.id)}">
                       Setujui
                     </button>
-
                     <button class="btn btn-danger"
                       data-action="reject"
-                      data-id="${escapeHTML(seller.id)}">
+                      data-id="${escapeHTML(s.id)}">
                       Tolak
                     </button>
                   </div>
@@ -726,26 +922,17 @@ function renderApprovals() {
             }
           </td>
         </tr>
-      `).join("") ||
-      `<tr>
-        <td colspan="4" class="empty-state">
-          Data tidak ditemukan.
-        </td>
-      </tr>`;
-
-    document.getElementById("sellerCount").textContent =
-      `${filtered.length} data ditampilkan · ${getPendingCount()} menunggu`;
+      `).join("") || emptyRow(4, "Data tidak ditemukan.");
   }
 
-  searchInput.addEventListener("input", updateTable);
-  statusFilter.addEventListener("change", updateTable);
-
+  search.addEventListener("input", updateTable);
+  filter.addEventListener("change", updateTable);
   updateTable();
 }
 
-/* ==================================================
-   TABEL UMUM
-================================================== */
+/* =========================================================
+   TABEL UMUM DAN PENCARIAN
+========================================================= */
 
 function renderSimpleTable(headers, rows, description) {
   return `
@@ -755,7 +942,6 @@ function renderSimpleTable(headers, rows, description) {
           <h2>Daftar Data</h2>
           <p>${escapeHTML(description)}</p>
         </div>
-
         <input id="genericSearch"
           class="search-input"
           placeholder="Cari data...">
@@ -768,20 +954,15 @@ function renderSimpleTable(headers, rows, description) {
               ${headers.map(h => `<th>${escapeHTML(h)}</th>`).join("")}
             </tr>
           </thead>
-
           <tbody id="genericTableBody">
             ${
               rows.length
-                ? rows.map(row =>
-                    `<tr>${row.map(cell =>
-                      `<td>${cell}</td>`
-                    ).join("")}</tr>`
-                  ).join("")
-                : `<tr>
-                    <td colspan="${headers.length}" class="empty-state">
-                      Belum ada data.
-                    </td>
-                  </tr>`
+                ? rows.map(row => `
+                    <tr>
+                      ${row.map(cell => `<td>${cell}</td>`).join("")}
+                    </tr>
+                  `).join("")
+                : emptyRow(headers.length)
             }
           </tbody>
         </table>
@@ -789,9 +970,687 @@ function renderSimpleTable(headers, rows, description) {
     </section>`;
 }
 
-/* ==================================================
+/* =========================================================
+   DATA PENGADUAN
+========================================================= */
+
+function renderComplaints() {
+  pageContent.innerHTML = `
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Daftar Pengaduan</h2>
+          <p>Periksa laporan dari pembeli dan penjual.</p>
+        </div>
+        <select id="complaintFilter" class="filter-select">
+          <option value="Semua">Semua Status</option>
+          <option value="new">Baru</option>
+          <option value="in_review">Sedang Ditinjau</option>
+          <option value="resolved">Selesai</option>
+          <option value="rejected">Ditolak</option>
+        </select>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>PELAPOR</th>
+              <th>KATEGORI</th>
+              <th>SUBJEK</th>
+              <th>TANGGAL</th>
+              <th>STATUS</th>
+              <th>DETAIL</th>
+            </tr>
+          </thead>
+          <tbody id="complaintTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" id="complaintDetail" hidden></section>`;
+
+  const filter = $("complaintFilter");
+
+  function updateTable() {
+    const filtered = complaints.filter(c =>
+      filter.value === "Semua" || c.status === filter.value
+    );
+
+    $("complaintTableBody").innerHTML =
+      filtered.map(c => `
+        <tr>
+          <td>
+            ${personCell(c.reporter_name, c.reporter_email)}
+            <span class="stat-note">${escapeHTML(c.reporter_role)}</span>
+          </td>
+          <td>${escapeHTML(c.category)}</td>
+          <td>${escapeHTML(c.subject)}</td>
+          <td>${escapeHTML(formatDate(c.created_at))}</td>
+          <td>${statusBadge(c.status)}</td>
+          <td>
+            <button class="btn btn-light"
+              data-action="complaint-detail"
+              data-id="${escapeHTML(c.id)}">
+              Periksa
+            </button>
+          </td>
+        </tr>
+      `).join("") || emptyRow(6);
+  }
+
+  filter.addEventListener("change", updateTable);
+  updateTable();
+}
+
+function showComplaintDetail(id) {
+  const c = complaints.find(item => item.id === id);
+
+  if (!c) return;
+
+  const detail = $("complaintDetail");
+  detail.hidden = false;
+
+  detail.innerHTML = `
+    <div class="panel-header">
+      <div>
+        <h2>Detail Pengaduan</h2>
+        <p>${escapeHTML(c.subject)}</p>
+      </div>
+      ${statusBadge(c.status)}
+    </div>
+
+    <div class="form-group">
+      <label>Nama Pelapor</label>
+      <p>${escapeHTML(c.reporter_name)}</p>
+    </div>
+
+    <div class="form-group">
+      <label>Jenis Pelapor</label>
+      <p>${escapeHTML(c.reporter_role)}</p>
+    </div>
+
+    <div class="form-group">
+      <label>Kategori</label>
+      <p>${escapeHTML(c.category)}</p>
+    </div>
+
+    <div class="form-group">
+      <label>Deskripsi Pengaduan</label>
+      <p>${escapeHTML(c.description)}</p>
+    </div>
+
+    <div class="form-group">
+      <label>ID Pesanan</label>
+      <p>${escapeHTML(c.order_id || "-")}</p>
+    </div>
+
+    <div class="form-group">
+      <label>Catatan Admin</label>
+      <textarea id="complaintAdminNote"
+        class="search-input"
+        rows="4"
+        placeholder="Tulis catatan penanganan...">${escapeHTML(c.admin_note || "")}</textarea>
+    </div>
+
+    <div class="panel-actions">
+      <button class="btn btn-primary"
+        data-action="complaint-update"
+        data-id="${escapeHTML(c.id)}"
+        data-status="in_review">
+        Sedang Ditinjau
+      </button>
+
+      <button class="btn btn-success"
+        data-action="complaint-update"
+        data-id="${escapeHTML(c.id)}"
+        data-status="resolved">
+        Selesaikan
+      </button>
+
+      <button class="btn btn-danger"
+        data-action="complaint-update"
+        data-id="${escapeHTML(c.id)}"
+        data-status="rejected">
+        Tolak
+      </button>
+    </div>`;
+}
+
+/* =========================================================
+   LAPORAN PLATFORM
+========================================================= */
+
+function renderReports() {
+  const completed = orders.filter(
+    o => o.status === "completed"
+  );
+
+  const subtotal = completed.reduce(
+    (sum, o) => sum + Number(o.subtotal_amount || 0), 0
+  );
+
+  const shipping = completed.reduce(
+    (sum, o) => sum + Number(o.shipping_cost || 0), 0
+  );
+
+  const total = completed.reduce(
+    (sum, o) => sum + Number(o.total_amount || 0), 0
+  );
+
+  pageContent.innerHTML = `
+    <div class="stats-grid">
+      ${statCard(
+        "Pesanan Selesai",
+        completed.length,
+        "▤",
+        "Transaksi completed"
+      )}
+
+      ${statCard(
+        "Subtotal Produk",
+        rupiah(subtotal),
+        "Rp",
+        "Tidak termasuk ongkir"
+      )}
+
+      ${statCard(
+        "Total Ongkir",
+        rupiah(shipping),
+        "↗",
+        "Biaya pengiriman"
+      )}
+
+      ${statCard(
+        "Total COD",
+        rupiah(total),
+        "Rp",
+        "Subtotal ditambah ongkir"
+      )}
+    </div>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Riwayat Penjualan</h2>
+          <p>Hanya pesanan dengan status selesai.</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID PESANAN</th>
+              <th>PEMBELI</th>
+              <th>SUBTOTAL</th>
+              <th>ONGKIR</th>
+              <th>TOTAL COD</th>
+              <th>TANGGAL</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              completed.map(o => `
+                <tr>
+                  <td>${escapeHTML(o.id)}</td>
+                  <td>${escapeHTML(o.buyer_display)}</td>
+                  <td>${rupiah(o.subtotal_amount)}</td>
+                  <td>${rupiah(o.shipping_cost)}</td>
+                  <td>${rupiah(o.total_amount)}</td>
+                  <td>${escapeHTML(formatDate(o.created_at))}</td>
+                </tr>
+              `).join("") || emptyRow(6)
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>`;
+}
+
+/* =========================================================
+   PENDAPATAN PLATFORM
+========================================================= */
+
+function renderRevenue() {
+  const unpaid = commissions.filter(
+    c => c.status === "unpaid"
+  );
+
+  const paid = commissions.filter(
+    c => c.status === "paid"
+  );
+
+  const totalUnpaid = unpaid.reduce(
+    (sum, c) => sum + Number(c.commission_amount || 0), 0
+  );
+
+  const totalPaid = paid.reduce(
+    (sum, c) => sum + Number(c.commission_amount || 0), 0
+  );
+
+  const totalRevenue = totalUnpaid + totalPaid;
+
+  pageContent.innerHTML = `
+    <div class="stats-grid">
+      ${statCard(
+        "Total Pendapatan Platform",
+        rupiah(totalRevenue),
+        "Rp",
+        "Seluruh biaya layanan tercatat"
+      )}
+
+      ${statCard(
+        "Belum Disetorkan",
+        rupiah(totalUnpaid),
+        "!",
+        "Masih harus dibayar penjual"
+      )}
+
+      ${statCard(
+        "Sudah Diterima",
+        rupiah(totalPaid),
+        "✓",
+        "Setoran diterima NAYORA"
+      )}
+
+      ${statCard(
+        "Jumlah Transaksi",
+        commissions.length,
+        "▤",
+        "Transaksi yang menghasilkan biaya layanan"
+      )}
+    </div>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Riwayat Pendapatan Platform</h2>
+          <p>Biaya layanan 3% dihitung dari subtotal produk.</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>PENJUAL</th>
+              <th>ID PESANAN</th>
+              <th>SUBTOTAL PRODUK</th>
+              <th>TARIF</th>
+              <th>PENDAPATAN</th>
+              <th>PERIODE</th>
+              <th>STATUS</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              commissions.map(c => `
+                <tr>
+                  <td>${escapeHTML(c.seller_name)}</td>
+                  <td>${escapeHTML(c.order_id)}</td>
+                  <td>${rupiah(c.subtotal_amount)}</td>
+                  <td>${escapeHTML(c.commission_rate)}%</td>
+                  <td>${rupiah(c.commission_amount)}</td>
+                  <td>${escapeHTML(formatDate(c.period_month))}</td>
+                  <td>${statusBadge(c.status)}</td>
+                </tr>
+              `).join("") || emptyRow(7)
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>`;
+}
+
+/* =========================================================
+   SETORAN BIAYA LAYANAN
+========================================================= */
+
+function renderSettlements() {
+  const unpaid = commissions.filter(
+    c => c.status === "unpaid" && !c.settlement_id
+  );
+
+  const sellerIds = [...new Set(
+    unpaid.map(c => c.seller_id)
+  )];
+
+  pageContent.innerHTML = `
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Catat Setoran Penjual</h2>
+          <p>Pilih penjual untuk melihat biaya layanan yang belum disetorkan.</p>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="settlementSeller">Pilih Penjual</label>
+        <select id="settlementSeller" class="filter-select">
+          <option value="">-- Pilih Penjual --</option>
+          ${
+            sellerIds.map(id => {
+              const seller = sellers.find(s => s.id === id);
+              return `
+                <option value="${escapeHTML(id)}">
+                  ${escapeHTML(seller?.name || "Penjual")}
+                </option>`;
+            }).join("")
+          }
+        </select>
+      </div>
+
+      <div id="unpaidCommissionList">
+        <p class="stat-note">Pilih penjual terlebih dahulu.</p>
+      </div>
+
+      <div class="form-group">
+        <label for="paymentReference">Referensi Pembayaran</label>
+        <input id="paymentReference"
+          class="search-input"
+          placeholder="Contoh: Transfer BCA 001">
+      </div>
+
+      <div class="form-group">
+        <label for="settlementNotes">Catatan</label>
+        <textarea id="settlementNotes"
+          class="search-input"
+          rows="3"
+          placeholder="Catatan tambahan (opsional)"></textarea>
+      </div>
+
+      <button class="btn btn-primary"
+        id="saveSettlementBtn">
+        Simpan Setoran
+      </button>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Riwayat Setoran</h2>
+          <p>Setoran yang sudah dicatat oleh Admin.</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>PENJUAL</th>
+              <th>JUMLAH</th>
+              <th>TRANSAKSI</th>
+              <th>REFERENSI</th>
+              <th>WAKTU DITERIMA</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              settlements.map(s => `
+                <tr>
+                  <td>${escapeHTML(s.seller_name)}</td>
+                  <td>${rupiah(s.amount)}</td>
+                  <td>${escapeHTML(s.commission_count)}</td>
+                  <td>${escapeHTML(s.payment_reference || "-")}</td>
+                  <td>${escapeHTML(formatDateTime(s.received_at))}</td>
+                </tr>
+              `).join("") || emptyRow(5)
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>`;
+
+  $("settlementSeller").addEventListener("change", event => {
+    renderUnpaidCommissions(event.target.value);
+  });
+
+  $("saveSettlementBtn").addEventListener("click", saveSettlement);
+}
+
+function renderUnpaidCommissions(sellerId) {
+  const container = $("unpaidCommissionList");
+
+  if (!sellerId) {
+    container.innerHTML =
+      `<p class="stat-note">Pilih penjual terlebih dahulu.</p>`;
+    return;
+  }
+
+  const list = commissions.filter(c =>
+    c.seller_id === sellerId &&
+    c.status === "unpaid" &&
+    !c.settlement_id
+  );
+
+  if (!list.length) {
+    container.innerHTML = `
+      <div class="info-box">
+        Tidak ada biaya layanan yang menunggu setoran dari penjual ini.
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="form-group">
+      <label>Pilih Transaksi yang Disetorkan</label>
+      <div class="panel">
+        ${
+          list.map(c => `
+            <label class="settlement-item">
+              <input type="checkbox"
+                class="commission-checkbox"
+                value="${escapeHTML(c.id)}">
+              <span>
+                Pesanan ${escapeHTML(c.order_id)}
+                <br>
+                <small>${rupiah(c.commission_amount)}</small>
+              </span>
+            </label>
+          `).join("")
+        }
+      </div>
+    </div>
+    <p id="settlementTotal" class="stat-note">
+      Total dipilih: Rp0
+    </p>`;
+
+  container.querySelectorAll(".commission-checkbox")
+    .forEach(checkbox => {
+      checkbox.addEventListener("change", updateSettlementTotal);
+    });
+}
+
+function updateSettlementTotal() {
+  const selected = [
+    ...document.querySelectorAll(".commission-checkbox:checked")
+  ].map(input => input.value);
+
+  const total = commissions
+    .filter(c => selected.includes(c.id))
+    .reduce((sum, c) => sum + Number(c.commission_amount || 0), 0);
+
+  const label = $("settlementTotal");
+
+  if (label) {
+    label.textContent =
+      `Total dipilih: ${rupiah(total)} (${selected.length} transaksi)`;
+  }
+}
+
+
+async function saveSettlement() {
+  const sellerId = $("settlementSeller")?.value;
+
+  const selectedIds = [
+    ...document.querySelectorAll(".commission-checkbox:checked")
+  ].map(input => input.value);
+
+  const reference = $("paymentReference")?.value.trim() || "";
+  const notes = $("settlementNotes")?.value.trim() || "";
+
+  if (!sellerId) {
+    showToast("Pilih penjual terlebih dahulu.");
+    return;
+  }
+
+  if (!selectedIds.length) {
+    showToast("Pilih minimal satu transaksi.");
+    return;
+  }
+
+  const total = commissions
+    .filter(c => selectedIds.includes(c.id))
+    .reduce(
+      (sum, c) => sum + Number(c.commission_amount || 0),
+      0
+    );
+
+  const confirmed = window.confirm(
+    `Catat setoran sebesar ${rupiah(total)} dari penjual ini?`
+  );
+
+  if (!confirmed) return;
+
+  const button = $("saveSettlementBtn");
+  if (button) button.disabled = true;
+
+  try {
+    const { data, error } = await supabaseClient.rpc(
+      "catat_setoran_biaya_layanan",
+      {
+        p_seller_id: sellerId,
+        p_commission_ids: selectedIds,
+        p_payment_reference: reference || null,
+        p_notes: notes || null
+      }
+    );
+
+    console.log("Seller ID:", sellerId);
+    console.log("Commission IDs:", selectedIds);
+    console.log("Hasil RPC:", data);
+    console.log("Error RPC:", error);
+
+    if (error) throw error;
+
+    if (!data) {
+      throw new Error(
+        "Setoran tidak menghasilkan ID dari database."
+      );
+    }
+
+    await loadAllData();
+    renderPage("settlements");
+
+    showToast("Setoran biaya layanan berhasil dicatat.");
+
+  } catch (error) {
+    console.error("Gagal mencatat setoran:", error);
+    showToast(error.message || "Gagal mencatat setoran.");
+
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+
+/* =========================================================
+   UPDATE STATUS PENJUAL
+========================================================= */
+
+async function updateSellerStatus(sellerId, action) {
+  const seller = sellers.find(s => s.id === sellerId);
+
+  if (!seller || seller.status !== "Menunggu") return;
+
+  const accepted = action === "approve";
+
+  const confirmed = window.confirm(
+    `${accepted ? "Setujui" : "Tolak"} pendaftaran ${seller.name}?`
+  );
+
+  if (!confirmed) return;
+
+  const newStatus = accepted ? "approved" : "rejected";
+
+  try {
+    const { data, error } = await supabaseClient
+      .from("profiles")
+      .update({ seller_status: newStatus })
+      .eq("id", sellerId)
+      .eq("role", "seller")
+      .select("id, seller_status");
+
+    if (error) throw error;
+
+    if (!data || data.length === 0) {
+      showToast("Status tidak berubah. Periksa kebijakan RLS.");
+      return;
+    }
+
+    await loadAllData();
+    renderPage("approvals");
+
+    showToast(
+      accepted
+        ? "Penjual berhasil disetujui."
+        : "Pendaftaran penjual ditolak."
+    );
+  } catch (error) {
+    console.error(error);
+    showToast(error.message || "Gagal memperbarui status penjual.");
+  }
+}
+
+/* =========================================================
+   UPDATE PENGADUAN
+========================================================= */
+
+async function updateComplaint(id, status) {
+  const complaint = complaints.find(c => c.id === id);
+
+  if (!complaint) return;
+
+  const note = $("complaintAdminNote")?.value.trim() || "";
+
+  const labels = {
+    in_review: "memproses",
+    resolved: "menyelesaikan",
+    rejected: "menolak"
+  };
+
+  if (!window.confirm(
+    `Yakin ingin ${labels[status]} pengaduan ini?`
+  )) return;
+
+  try {
+    const { error } = await supabaseClient
+      .from("complaints")
+      .update({
+        status,
+        admin_note: note || null,
+        handled_by: currentAdmin.id,
+        handled_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", id);
+
+    if (error) throw error;
+
+    await loadComplaints();
+    renderPage("complaints");
+
+    showToast("Status pengaduan berhasil diperbarui.");
+  } catch (error) {
+    console.error(error);
+    showToast(error.message || "Gagal memperbarui pengaduan.");
+  }
+}
+
+/* =========================================================
    RENDER HALAMAN
-================================================== */
+========================================================= */
 
 function renderPage(page) {
   if (!pageInfo[page]) page = "dashboard";
@@ -824,7 +1683,7 @@ function renderPage(page) {
         personCell(b.name, b.email),
         escapeHTML(b.date)
       ]),
-      "Data pembeli dari Supabase."
+      "Daftar akun pembeli."
     );
 
   } else if (page === "sellers") {
@@ -835,12 +1694,12 @@ function renderPage(page) {
         statusBadge(s.status),
         escapeHTML(s.date)
       ]),
-      "Data penjual dari Supabase."
+      "Daftar akun penjual."
     );
 
   } else if (page === "products") {
     pageContent.innerHTML = renderSimpleTable(
-      ["NAMA PRODUK", "PENJUAL", "KATEGORI", "HARGA", "STOK"],
+      ["PRODUK", "PENJUAL", "KATEGORI", "HARGA", "STOK"],
       products.map(p => [
         escapeHTML(p.nama_produk),
         escapeHTML(p.seller_name),
@@ -848,173 +1707,66 @@ function renderPage(page) {
         rupiah(p.harga),
         escapeHTML(p.stok)
       ]),
-      "Data produk dari Supabase."
+      "Admin memantau produk tanpa mengubah data penjual."
     );
 
   } else if (page === "orders") {
     pageContent.innerHTML = renderSimpleTable(
-      ["ID PESANAN", "PEMBELI", "PRODUK", "TOTAL", "STATUS", "TANGGAL"],
+      ["ID PESANAN", "PEMBELI", "PENJUAL", "TOTAL COD", "PEMBAYARAN", "STATUS", "TANGGAL"],
       orders.map(o => [
         escapeHTML(o.id),
         escapeHTML(o.buyer_display),
-        escapeHTML(o.product_names),
+        escapeHTML(o.seller_display),
         rupiah(o.total_amount),
+        escapeHTML(o.payment_method || "COD"),
         statusBadge(o.status),
         escapeHTML(formatDate(o.created_at))
       ]),
-      "Data pesanan dari Supabase."
+      "Pantau pesanan dan status transaksi."
     );
+
+  } else if (page === "complaints") {
+    renderComplaints();
 
   } else if (page === "reports") {
-    const completedOrders = orders.filter(
-      order => String(order.status).toLowerCase() === "completed"
-    );
+    renderReports();
 
-    const totalRevenue = completedOrders.reduce(
-      (sum, order) => sum + Number(order.total_amount || 0),
-      0
-    );
+  } else if (page === "revenue") {
+    renderRevenue();
 
-    pageContent.innerHTML = `
-      <div class="stats-grid">
-        ${statCard(
-          "Pesanan Selesai",
-          completedOrders.length,
-          "▤",
-          "Status completed"
-        )}
-
-        ${statCard(
-          "Total Penjualan",
-          rupiah(totalRevenue),
-          "Rp",
-          "Dari pesanan selesai"
-        )}
-      </div>
-
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Ringkasan Penjualan</h2>
-            <p>Data pesanan selesai dari Supabase.</p>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID PESANAN</th>
-                <th>PEMBELI</th>
-                <th>TOTAL</th>
-                <th>TANGGAL</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              ${
-                completedOrders.map(o => `
-                  <tr>
-                    <td>${escapeHTML(o.id)}</td>
-                    <td>${escapeHTML(o.buyer_display)}</td>
-                    <td>${rupiah(o.total_amount)}</td>
-                    <td>${escapeHTML(formatDate(o.created_at))}</td>
-                  </tr>
-                `).join("")
-                ||
-                `<tr>
-                  <td colspan="4" class="empty-state">
-                    Belum ada pesanan selesai.
-                  </td>
-                </tr>`
-              }
-            </tbody>
-          </table>
-        </div>
-      </section>`;
+  } else if (page === "settlements") {
+    renderSettlements();
   }
 
-  const genericSearch = document.getElementById("genericSearch");
+  const genericSearch = $("genericSearch");
 
   if (genericSearch) {
     genericSearch.addEventListener("input", () => {
       const query = genericSearch.value.toLowerCase();
 
-      document.querySelectorAll("#genericTableBody tr").forEach(row => {
-        row.style.display =
-          row.textContent.toLowerCase().includes(query) ? "" : "none";
-      });
+      document.querySelectorAll("#genericTableBody tr")
+        .forEach(row => {
+          row.style.display =
+            row.textContent.toLowerCase().includes(query) ? "" : "none";
+        });
     });
   }
 
-  updateApprovalBadge();
-  document.getElementById("sidebar")?.classList.remove("open");
+ updateApprovalBadge();
+$("sidebar")?.classList.remove("open");
+
+// Aktifkan ikon setelah halaman selesai dirender
+renderLucideIcons();
 }
-
-/* ==================================================
-   UPDATE STATUS PENJUAL
-================================================== */
-
-async function updateSellerStatus(sellerId, action) {
-  const seller = sellers.find(s => s.id === sellerId);
-
-  if (!seller || seller.status !== "Menunggu") return;
-
-  const accepted = action === "approve";
-
-  const confirmed = window.confirm(
-    `${accepted ? "Setujui" : "Tolak"} pendaftaran ${seller.name}?`
-  );
-
-  if (!confirmed) return;
-
-  const newStatus = accepted ? "approved" : "rejected";
-
-  const { data, error } = await supabaseClient
-    .from("profiles")
-    .update({ seller_status: newStatus })
-    .eq("id", sellerId)
-    .eq("role", "seller")
-    .select("id, seller_status");
-
-  if (error) {
-    console.error(error);
-    showToast("Gagal memperbarui status. Periksa RLS.");
-    return;
-  }
-
-  if (!data || data.length === 0) {
-    showToast(
-      "Tidak ada data diperbarui. Periksa kebijakan UPDATE RLS."
-    );
-    return;
-  }
-
-  const loaded = await loadAllData();
-
-  if (!loaded) {
-    showToast("Status berubah, tetapi data gagal dimuat ulang.");
-    return;
-  }
-
-  renderPage(currentPage);
-
-  showToast(
-    accepted
-      ? "Penjual berhasil disetujui."
-      : "Pendaftaran penjual berhasil ditolak."
-  );
-}
-
-/* ==================================================
+/* =========================================================
    NAVIGASI DAN AKSI
-================================================== */
+========================================================= */
 
 document.addEventListener("click", async event => {
   const pageButton = event.target.closest("[data-page]");
 
   if (pageButton) {
-    if (adminApp.hidden) return;
+    if (!currentAdmin || adminApp.hidden) return;
 
     renderPage(pageButton.dataset.page);
     return;
@@ -1022,70 +1774,78 @@ document.addEventListener("click", async event => {
 
   const actionButton = event.target.closest("[data-action]");
 
-  if (actionButton) {
-    if (adminApp.hidden) return;
+  if (!actionButton || !currentAdmin || adminApp.hidden) return;
 
-    await updateSellerStatus(
-      actionButton.dataset.id,
-      actionButton.dataset.action
-    );
+  const action = actionButton.dataset.action;
+  const id = actionButton.dataset.id;
+
+  if (action === "approve" || action === "reject") {
+    await updateSellerStatus(id, action);
+
+  } else if (action === "complaint-detail") {
+    showComplaintDetail(id);
+
+  } else if (action === "complaint-update") {
+    await updateComplaint(id, actionButton.dataset.status);
   }
 });
 
-/* ==================================================
+/* =========================================================
    MENU MOBILE
-================================================== */
+========================================================= */
 
-document.getElementById("mobileMenu")?.addEventListener("click", () => {
-  document.getElementById("sidebar")?.classList.toggle("open");
+$("mobileMenu")?.addEventListener("click", () => {
+  $("sidebar")?.classList.toggle("open");
 });
 
-/* ==================================================
+/* =========================================================
    LOGOUT
-================================================== */
+========================================================= */
 
-document.getElementById("logoutBtn")?.addEventListener(
-  "click",
-  async () => {
-    const confirmed = window.confirm(
-      "Yakin ingin keluar dari panel admin?"
-    );
-
-    if (!confirmed) return;
-
-    const { error } = await supabaseClient.auth.signOut();
-
-    if (error) {
-      console.error(error);
-      showToast("Logout gagal.");
-      return;
-    }
-
-    profiles = [];
-    buyers = [];
-    sellers = [];
-    products = [];
-    orders = [];
-    currentAdmin = null;
-
-    showLogin();
-    showToast("Berhasil logout.");
+$("logoutBtn")?.addEventListener("click", async () => {
+  if (!window.confirm("Yakin ingin keluar dari Admin NAYORA?")) {
+    return;
   }
-);
 
-/* ==================================================
-   TANGGAL DAN INISIALISASI
-================================================== */
+  const { error } = await supabaseClient.auth.signOut();
 
-const currentDate = document.getElementById("currentDate");
+  if (error) {
+    console.error(error);
+    showToast("Logout gagal.");
+    return;
+  }
 
-if (currentDate) {
-  currentDate.textContent = new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "long",
-    year: "numeric"
-  }).format(new Date());
+  profiles = [];
+  buyers = [];
+  sellers = [];
+  products = [];
+  orders = [];
+  complaints = [];
+  commissions = [];
+  settlements = [];
+
+  currentAdmin = null;
+
+  showLogin();
+  showToast("Berhasil logout.");
+});
+
+/* =========================================================
+   TANGGAL
+========================================================= */
+
+if ($("currentDate")) {
+  $("currentDate").textContent =
+    new Intl.DateTimeFormat("id-ID", {
+      day: "numeric",
+      month: "long",
+      year: "numeric"
+    }).format(new Date());
 }
+
+/* =========================================================
+   INISIALISASI
+========================================================= */
 
 showLogin();
 
@@ -1095,9 +1855,9 @@ verifyAdmin().then(allowed => {
   }
 });
 
-/* ==================================================
+/* =========================================================
    PERUBAHAN STATUS AUTENTIKASI
-================================================== */
+========================================================= */
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_OUT" || !session) {
