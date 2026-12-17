@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'succes_screen.dart';
 
 class CheckoutScreen extends StatefulWidget {
   final int totalPrice;
@@ -1363,18 +1362,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         );
       }
 
-      final orderIds = response.map((id) => id.toString()).toList();
+      final List<String> orderIds = response
+          .map<String>((id) => id.toString())
+          .toList();
 
       debugPrint('PESANAN BERHASIL: $orderIds');
 
       if (!mounted) return;
 
-      await Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => SuccessScreen(orderIds: orderIds),
-        ),
-      );
+      // Checkout berhasil, kirim status true ke CartScreen.
+      Navigator.pop(context, true);
+      return;
     } on PostgrestException catch (error) {
       debugPrint('ERROR SUPABASE: ${error.message}');
       debugPrint('ERROR CODE: ${error.code}');

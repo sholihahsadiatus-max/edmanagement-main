@@ -375,6 +375,9 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
           builder: (context, constraints) {
             final lebar = constraints.maxWidth;
 
+            // Mengatur tinggi kartu sesuai lebar layar.
+            final tinggiKartu = lebar < 350 ? 155.0 : 145.0;
+
             return GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
@@ -382,8 +385,8 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
               crossAxisSpacing: 12,
               mainAxisSpacing: 12,
 
-              // Menambah tinggi kartu agar tidak overflow.
-              childAspectRatio: lebar < 350 ? 1.0 : 1.1,
+              // Menggunakan tinggi kartu yang lebih besar.
+              childAspectRatio: lebar / (2 * tinggiKartu + 12),
 
               children: [
                 _kartuRingkasan(
@@ -438,7 +441,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(17),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(17),
             border: Border.all(color: warna.withValues(alpha: 0.16)),
@@ -464,7 +467,7 @@ class _DashboardPenjualScreenState extends State<DashboardPenjualScreen> {
                 ),
                 child: Icon(ikon, color: warna, size: 23),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Text(
                 judul,
                 maxLines: 1,

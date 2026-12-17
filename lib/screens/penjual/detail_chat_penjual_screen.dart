@@ -16,19 +16,23 @@ class DetailChatPenjualScreen extends StatefulWidget {
       _DetailChatPenjualScreenState();
 }
 
-class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
+class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen>
+    with WidgetsBindingObserver {
   final supabase = Supabase.instance.client;
 
   final TextEditingController _messageController = TextEditingController();
 
   final ScrollController _scrollController = ScrollController();
 
-  static const Color warnaUtama = Color(0xFF006B42);
-  static const Color warnaLatar = Color(0xFFF5F7F6);
+  static const Color warnaUtama = Color(0xFF075E54);
+  static const Color warnaLatar = Color(0xFFEFEAE2);
+  static const Color warnaPesanSaya = Color(0xFFD9FDD3);
+  static const Color warnaPesanPembeli = Colors.white;
 
   bool _isSending = false;
   bool _isValidating = true;
   bool _isValidRoom = false;
+  bool _sedangDiHalamanChat = true;
 
   String? _errorMessage;
   String? _lastMarkedMessageId;
@@ -39,6 +43,8 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
   void initState() {
     super.initState();
 
+    WidgetsBinding.instance.addObserver(this);
+
     _profilPembeliFuture = _ambilProfilPembeli();
 
     _validasiRoom();
@@ -46,9 +52,23 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  // ==========================================
+  // DETEKSI HALAMAN AKTIF
+  // ==========================================
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _sedangDiHalamanChat = state == AppLifecycleState.resumed;
+
+    if (_sedangDiHalamanChat && _isValidRoom) {
+      _tandaiSudahDibaca();
+    }
   }
 
   // ==========================================
@@ -57,32 +77,21 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
 
   Future<Map<String, dynamic>?> _ambilProfilPembeli() async {
     try {
-      final data = await supabase
+      return await supabase
           .from('profiles')
           .select('id, nama, foto_profil')
           .eq('id', widget.buyerId)
           .maybeSingle();
-
-      return data;
     } catch (e) {
       debugPrint('GAGAL MENGAMBIL PROFIL PEMBELI: $e');
       return null;
     }
   }
 
-  // ==========================================
-  // NAMA PEMBELI
-  // ==========================================
-
   String _ambilNamaPembeli(Map<String, dynamic>? profil) {
     final nama = profil?['nama']?.toString().trim() ?? '';
-
     return nama.isNotEmpty ? nama : 'Pembeli';
   }
-
-  // ==========================================
-  // FOTO PROFIL PEMBELI
-  // ==========================================
 
   String _ambilFotoProfil(Map<String, dynamic>? profil) {
     final foto = profil?['foto_profil']?.toString().trim() ?? '';
@@ -107,9 +116,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
   }
 
   Widget _buildFotoProfil(String fotoUrl) {
-    if (fotoUrl.isEmpty) {
-      return _buildFotoPengganti();
-    }
+    if (fotoUrl.isEmpty) return _buildFotoPengganti();
 
     return ClipOval(
       child: Image.network(
@@ -148,14 +155,14 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 16,
                       color: Colors.white,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'Pembeli',
+                    'Pembeli NAYORA',
                     style: TextStyle(fontSize: 11, color: Colors.white70),
                   ),
                 ],
@@ -201,6 +208,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
         _errorMessage = null;
       });
 
+      // Saat halaman dibuka, langsung tandai sudah dibaca.
       await _tandaiSudahDibaca();
     } catch (e) {
       debugPrint('VALIDASI ROOM ERROR: $e');
@@ -211,6 +219,58 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
         _isValidRoom = false;
         _isValidating = false;
         _errorMessage = e.toString();
+      });
+    }
+  }
+
+  // ==========================================
+  // TANDAI CHAT SUDAH DIBACA
+  // ==========================================
+
+  Future<void> _tandaiSudahDibaca() async {
+    try {
+      final user = supabase.auth.currentUser;
+
+      if (user == null || !_isValidRoom || !_sedangDiHalamanChat) {
+        return;
+      }
+
+      await supabase
+          .from('chats')
+          .update({
+            'seller_last_read_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', widget.chatId)
+          .eq('seller_id', user.id);
+    } catch (e) {
+      debugPrint('GAGAL MENANDAI CHAT DIBACA: $e');
+    }
+  }
+
+  // ==========================================
+  // PERIKSA PESAN BARU
+  // ==========================================
+
+  void _periksaPesanBaru(List<Map<String, dynamic>> messages) {
+    if (messages.isEmpty || !_isValidRoom || !_sedangDiHalamanChat) {
+      return;
+    }
+
+    final lastMessage = messages.last;
+
+    final messageId = lastMessage['id']?.toString();
+    final senderId = lastMessage['sender_id']?.toString();
+    final currentUserId = supabase.auth.currentUser?.id;
+
+    if (messageId == null || currentUserId == null) return;
+
+    if (senderId != currentUserId && _lastMarkedMessageId != messageId) {
+      _lastMarkedMessageId = messageId;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isValidRoom && _sedangDiHalamanChat) {
+          _tandaiSudahDibaca();
+        }
       });
     }
   }
@@ -250,7 +310,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
   }
 
   // ==========================================
-  // KARTU KONTEKS PRODUK
+  // KARTU PRODUK
   // ==========================================
 
   Widget _buildKonteksProduk(Map<String, dynamic> message) {
@@ -281,13 +341,13 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFDCE9E1)),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8E5)),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.035),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 3,
+              offset: const Offset(0, 1),
             ),
           ],
         ),
@@ -308,9 +368,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                 ),
               ],
             ),
-
             const SizedBox(height: 9),
-
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -330,9 +388,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                         )
                       : _gambarPenggantiProduk(),
                 ),
-
                 const SizedBox(width: 10),
-
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -347,9 +403,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                           color: Color(0xFF26332B),
                         ),
                       ),
-
                       const SizedBox(height: 5),
-
                       Text(
                         _formatHarga(hargaProduk),
                         style: const TextStyle(
@@ -358,7 +412,6 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-
                       if (varianProduk.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text(
@@ -374,7 +427,6 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                 ),
               ],
             ),
-
             if (deskripsiProduk.trim().isNotEmpty) ...[
               const SizedBox(height: 9),
               Text(
@@ -392,58 +444,6 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
         ),
       ),
     );
-  }
-
-  // ==========================================
-  // TANDAI PESAN SUDAH DIBACA
-  // ==========================================
-
-  Future<void> _tandaiSudahDibaca() async {
-    try {
-      final user = supabase.auth.currentUser;
-
-      if (user == null) return;
-
-      await supabase
-          .from('chats')
-          .update({
-            'seller_last_read_at': DateTime.now().toUtc().toIso8601String(),
-          })
-          .eq('id', widget.chatId)
-          .eq('seller_id', user.id);
-    } catch (e) {
-      debugPrint('GAGAL MENANDAI PESAN DIBACA: $e');
-    }
-  }
-
-  // ==========================================
-  // PERIKSA PESAN BARU
-  // ==========================================
-
-  void _periksaPesanBaru(List<Map<String, dynamic>> messages) {
-    if (messages.isEmpty) return;
-
-    final lastMessage = messages.last;
-
-    final messageId = lastMessage['id']?.toString();
-
-    final senderId = lastMessage['sender_id']?.toString();
-
-    final currentUserId = supabase.auth.currentUser?.id;
-
-    if (messageId == null || currentUserId == null) {
-      return;
-    }
-
-    if (senderId != currentUserId && _lastMarkedMessageId != messageId) {
-      _lastMarkedMessageId = messageId;
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _tandaiSudahDibaca();
-        }
-      });
-    }
   }
 
   // ==========================================
@@ -601,16 +601,16 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Center(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: const Color(0xFFE8EFEB),
-            borderRadius: BorderRadius.circular(20),
+            color: const Color(0xFFDDE5E7),
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
             _formatTanggal(tanggal),
             style: const TextStyle(
               fontSize: 11,
-              color: Color(0xFF52645A),
+              color: Color(0xFF54656F),
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -635,22 +635,29 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 290),
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
+        ),
+        margin: EdgeInsets.only(
+          left: isMe ? 55 : 10,
+          right: isMe ? 10 : 55,
+          top: 3,
+          bottom: 3,
+        ),
+        padding: const EdgeInsets.fromLTRB(11, 8, 9, 6),
         decoration: BoxDecoration(
-          color: isMe ? warnaUtama : Colors.white,
+          color: isMe ? warnaPesanSaya : warnaPesanPembeli,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(15),
-            topRight: const Radius.circular(15),
-            bottomLeft: Radius.circular(isMe ? 15 : 4),
-            bottomRight: Radius.circular(isMe ? 4 : 15),
+            topLeft: const Radius.circular(9),
+            topRight: const Radius.circular(9),
+            bottomLeft: Radius.circular(isMe ? 9 : 2),
+            bottomRight: Radius.circular(isMe ? 2 : 9),
           ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
+              color: Colors.black.withValues(alpha: 0.06),
+              blurRadius: 2,
+              offset: const Offset(0, 1),
             ),
           ],
         ),
@@ -661,22 +668,33 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
               alignment: Alignment.centerLeft,
               child: Text(
                 isiPesan,
-                style: TextStyle(
-                  color: isMe ? Colors.white : Colors.black87,
+                style: const TextStyle(
+                  color: Color(0xFF303030),
                   fontSize: 14,
                   height: 1.4,
                 ),
               ),
             ),
-
-            const SizedBox(height: 5),
-
-            Text(
-              waktu,
-              style: TextStyle(
-                color: isMe ? Colors.white70 : Colors.black45,
-                fontSize: 10,
-              ),
+            const SizedBox(height: 3),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  waktu,
+                  style: const TextStyle(
+                    color: Color(0xFF667781),
+                    fontSize: 10,
+                  ),
+                ),
+                if (isMe) ...[
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.done_all,
+                    size: 15,
+                    color: Color(0xFF53BDEB),
+                  ),
+                ],
+              ],
             ),
           ],
         ),
@@ -692,50 +710,55 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: Colors.grey.shade200)),
-        ),
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+        color: const Color(0xFFF0F2F5),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
-              child: TextField(
-                controller: _messageController,
-                minLines: 1,
-                maxLines: 4,
-                enabled: !_isSending && _isValidRoom,
-                onSubmitted: (_) => _kirimPesan(),
-                decoration: InputDecoration(
-                  hintText: 'Tulis pesan...',
-                  hintStyle: TextStyle(
-                    color: Colors.grey.shade500,
-                    fontSize: 13,
-                  ),
-                  filled: true,
-                  fillColor: warnaLatar,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(25),
-                    borderSide: BorderSide.none,
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(25),
-                    borderSide: BorderSide.none,
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(25),
-                    borderSide: const BorderSide(color: warnaUtama, width: 1),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(25),
+                ),
+                child: TextField(
+                  controller: _messageController,
+                  minLines: 1,
+                  maxLines: 5,
+                  enabled: !_isSending && _isValidRoom,
+                  textCapitalization: TextCapitalization.sentences,
+                  onSubmitted: (_) => _kirimPesan(),
+                  decoration: InputDecoration(
+                    hintText: 'Ketik pesan',
+                    hintStyle: const TextStyle(
+                      color: Color(0xFF8696A0),
+                      fontSize: 14,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.emoji_emotions_outlined,
+                      color: Color(0xFF8696A0),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(25),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(25),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(25),
+                      borderSide: BorderSide.none,
+                    ),
                   ),
                 ),
               ),
             ),
-
-            const SizedBox(width: 8),
-
+            const SizedBox(width: 7),
             Material(
               color: warnaUtama,
               shape: const CircleBorder(),
@@ -743,23 +766,19 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
                 customBorder: const CircleBorder(),
                 onTap: _isSending || !_isValidRoom ? null : _kirimPesan,
                 child: SizedBox(
-                  width: 45,
-                  height: 45,
+                  width: 48,
+                  height: 48,
                   child: Center(
                     child: _isSending
                         ? const SizedBox(
-                            width: 19,
-                            height: 19,
+                            width: 20,
+                            height: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
                               color: Colors.white,
                             ),
                           )
-                        : const Icon(
-                            Icons.send_rounded,
-                            color: Colors.white,
-                            size: 21,
-                          ),
+                        : const Icon(Icons.send, color: Colors.white, size: 21),
                   ),
                 ),
               ),
@@ -779,16 +798,16 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.chat_bubble_outline, size: 45, color: Colors.grey),
+          Icon(Icons.chat_bubble_outline, size: 45, color: Color(0xFF8696A0)),
           SizedBox(height: 12),
           Text(
             'Belum ada pesan.',
-            style: TextStyle(color: Colors.grey, fontSize: 14),
+            style: TextStyle(color: Color(0xFF667781), fontSize: 14),
           ),
           SizedBox(height: 4),
           Text(
             'Mulai percakapan dengan pembeli.',
-            style: TextStyle(color: Colors.grey, fontSize: 12),
+            style: TextStyle(color: Color(0xFF8696A0), fontSize: 12),
           ),
         ],
       ),
@@ -807,16 +826,12 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.error_outline, color: Colors.red, size: 45),
-
             const SizedBox(height: 12),
-
             Text(
               _errorMessage ?? 'Room chat tidak dapat dibuka.',
               textAlign: TextAlign.center,
             ),
-
             const SizedBox(height: 15),
-
             ElevatedButton(
               onPressed: () {
                 setState(() {
@@ -839,7 +854,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
   }
 
   // ==========================================
-  // DAFTAR PESAN
+  // DAFTAR PESAN REALTIME
   // ==========================================
 
   Widget _buildDaftarPesan() {
@@ -898,12 +913,10 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
             }
           }
 
-          // Kartu produk muncul di dalam riwayat chat.
           if (message['product_id'] != null) {
             daftarChat.add(_buildKonteksProduk(message));
           }
 
-          // Isi pesan tetap ditampilkan.
           daftarChat.add(_buildPesan(message));
         }
 
@@ -927,7 +940,7 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
       appBar: AppBar(
         backgroundColor: warnaUtama,
         foregroundColor: Colors.white,
-        elevation: 0,
+        elevation: 1,
         titleSpacing: 0,
         title: _buildHeaderPembeli(),
       ),
@@ -937,7 +950,12 @@ class _DetailChatPenjualScreenState extends State<DetailChatPenjualScreen> {
           ? _buildErrorRoom()
           : Column(
               children: [
-                Expanded(child: _buildDaftarPesan()),
+                Expanded(
+                  child: Container(
+                    color: warnaLatar,
+                    child: _buildDaftarPesan(),
+                  ),
+                ),
                 _buildInputPesan(),
               ],
             ),

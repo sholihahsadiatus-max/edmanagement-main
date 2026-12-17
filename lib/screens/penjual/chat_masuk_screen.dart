@@ -16,8 +16,11 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
   static const Color warnaUtama = Color(0xFF006B42);
   static const Color warnaLatar = Color(0xFFF5F7F6);
 
-  // Cache profil agar tidak mengambil profil berulang kali.
+  // Cache profil pembeli.
   final Map<String, Future<Map<String, dynamic>?>> _cacheProfil = {};
+
+  // Menyimpan waktu baca terbaru setelah kembali dari detail chat.
+  final Map<String, String?> _readAtOverrides = {};
 
   String? get sellerId => supabase.auth.currentUser?.id;
 
@@ -48,7 +51,6 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
 
   String _ambilNamaPembeli(Map<String, dynamic>? profil) {
     final nama = profil?['nama']?.toString().trim() ?? '';
-
     return nama.isNotEmpty ? nama : 'Pembeli';
   }
 
@@ -131,7 +133,7 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
     for (final message in messages) {
       final senderId = message['sender_id']?.toString();
 
-      // Abaikan pesan yang dikirim penjual sendiri.
+      // Pesan yang dikirim penjual tidak dihitung.
       if (senderId == user.id) continue;
 
       final createdAt = DateTime.tryParse(
@@ -149,10 +151,40 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
   }
 
   // ==========================================
+  // AMBIL WAKTU BACA TERBARU DARI SUPABASE
+  // ==========================================
+
+  Future<void> _ambilWaktuBacaTerbaru(String chatId) async {
+    try {
+      final user = supabase.auth.currentUser;
+
+      if (user == null) return;
+
+      final data = await supabase
+          .from('chats')
+          .select('seller_last_read_at')
+          .eq('id', chatId)
+          .eq('seller_id', user.id)
+          .maybeSingle();
+
+      if (!mounted || data == null) return;
+
+      setState(() {
+        _readAtOverrides[chatId] = data['seller_last_read_at']?.toString();
+      });
+    } catch (e) {
+      debugPrint('Gagal memperbarui waktu baca: $e');
+    }
+  }
+
+  // ==========================================
   // BUKA DETAIL CHAT
   // ==========================================
 
-  void _bukaDetailChat(BuildContext context, Map<String, dynamic> chat) {
+  Future<void> _bukaDetailChat(
+    BuildContext context,
+    Map<String, dynamic> chat,
+  ) async {
     final idChat = chat['id']?.toString() ?? '';
     final idPembeli = chat['buyer_id']?.toString() ?? '';
 
@@ -163,13 +195,19 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
       return;
     }
 
-    Navigator.push(
+    // Buka halaman percakapan.
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) =>
             DetailChatPenjualScreen(chatId: idChat, buyerId: idPembeli),
       ),
     );
+
+    // Setelah kembali, ambil waktu baca terbaru.
+    if (!mounted) return;
+
+    await _ambilWaktuBacaTerbaru(idChat);
   }
 
   // ==========================================
@@ -240,10 +278,13 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
 
             final waktuPesan = _formatWaktu(pesanTerakhir?['created_at']);
 
-            final jumlahBelumDibaca = _hitungBelumDibaca(
-              messages,
-              chat['seller_last_read_at'],
-            );
+            // Gunakan waktu baca terbaru jika sudah kembali
+            // dari halaman detail chat.
+            final waktuBaca = _readAtOverrides.containsKey(idChat)
+                ? _readAtOverrides[idChat]
+                : chat['seller_last_read_at'];
+
+            final jumlahBelumDibaca = _hitungBelumDibaca(messages, waktuBaca);
 
             final pesanDariPenjual =
                 pesanTerakhir?['sender_id']?.toString() ==
@@ -266,7 +307,6 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
                   child: Row(
                     children: [
                       _buildFotoProfil(fotoProfil),
-
                       const SizedBox(width: 13),
 
                       Expanded(
@@ -306,7 +346,7 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
 
                             const SizedBox(height: 7),
 
-                            // PESAN TERAKHIR
+                            // PESAN TERAKHIR DAN BADGE
                             Row(
                               children: [
                                 if (pesanDariPenjual)
@@ -387,9 +427,7 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
                 size: 42,
               ),
             ),
-
             const SizedBox(height: 18),
-
             const Text(
               'Belum Ada Chat',
               style: TextStyle(
@@ -398,9 +436,7 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
                 color: Color(0xFF26332B),
               ),
             ),
-
             const SizedBox(height: 7),
-
             Text(
               'Pesan dari pembeli akan muncul di sini.',
               textAlign: TextAlign.center,
@@ -452,14 +488,12 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
           ],
         ),
       ),
-
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: supabase
             .from('chats')
             .stream(primaryKey: ['id'])
             .eq('seller_id', idPenjual)
             .order('created_at', ascending: false),
-
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Center(
@@ -481,8 +515,6 @@ class _ChatMasukScreenState extends State<ChatMasukScreen> {
             );
           }
 
-          // Ambil semua room milik penjual.
-          // Jangan filter berdasarkan product_id.
           final chats = snapshot.data ?? [];
 
           if (chats.isEmpty) {

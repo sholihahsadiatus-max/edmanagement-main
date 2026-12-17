@@ -331,23 +331,33 @@ class CartService extends ChangeNotifier {
   // MENGHAPUS BEBERAPA PRODUK TERPILIH
   // ==================================================
 
-  void removeSelectedItems(List<Map<String, dynamic>> selectedItems) {
+  Future<void> removeSelectedItems(
+    List<Map<String, dynamic>> selectedItems,
+  ) async {
     if (selectedItems.isEmpty) return;
 
+    // Salin data produk yang akan dihapus.
     final removedItems = selectedItems
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
 
-    items.removeWhere((item) => selectedItems.contains(item));
+    // Buat kunci produk berdasarkan ID dan varian.
+    String itemKey(Map<String, dynamic> item) {
+      return '${_getProductId(item)}_${(item['variant'] ?? item['varian'] ?? 'Default').toString()}';
+    }
+
+    final keysToRemove = removedItems.map(itemKey).toSet();
+
+    // Hapus dari daftar keranjang lokal.
+    items.removeWhere((item) => keysToRemove.contains(itemKey(item)));
 
     notifyListeners();
 
-    unawaited(
-      _queueSave(() async {
-        for (final item in removedItems) {
-          await _deletePersistedItem(item);
-        }
-      }),
-    );
+    // Hapus juga dari Supabase secara berurutan.
+    await _queueSave(() async {
+      for (final item in removedItems) {
+        await _deletePersistedItem(item);
+      }
+    });
   }
 }

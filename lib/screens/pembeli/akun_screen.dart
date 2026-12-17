@@ -8,6 +8,7 @@ import 'edit_akun_screen.dart';
 import 'pesanan_saya_screen.dart';
 import 'pilih_lokasi_screen.dart';
 import 'cart_screen.dart';
+import 'riwayat_chat_pembeli_screen.dart';
 
 class AkunScreen extends StatefulWidget {
   final String? nama;
@@ -367,6 +368,21 @@ class _AkunScreenState extends State<AkunScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => CartScreen()),
+    );
+
+    if (!mounted) return;
+
+    await _loadDataAkun();
+  }
+
+  // =========================================================
+  // RIWAYAT CHAT PEMBELI
+  // =========================================================
+
+  Future<void> _bukaRiwayatChat() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const RiwayatChatPembeliScreen()),
     );
 
     if (!mounted) return;
@@ -745,14 +761,28 @@ class _AkunScreenState extends State<AkunScreen> {
                           subtitle: 'Lihat status dan riwayat pesanan',
                           onTap: _bukaPesanan,
                         ),
+
                         _buildDivider(),
+
                         _buildMenuItem(
                           icon: Icons.shopping_cart_outlined,
                           title: 'Keranjang',
                           subtitle: 'Lihat produk yang akan dipesan',
                           onTap: _bukaKeranjang,
                         ),
+
                         _buildDivider(),
+
+                        // MENU CHAT BARU
+                        _buildMenuItem(
+                          icon: Icons.chat_bubble_outline,
+                          title: 'Chat',
+                          subtitle: 'Lihat riwayat percakapan dengan penjual',
+                          onTap: _bukaRiwayatChat,
+                        ),
+
+                        _buildDivider(),
+
                         _buildMenuItem(
                           icon: Icons.map_outlined,
                           title: 'Pilih Lokasi',
@@ -790,7 +820,9 @@ class _AkunScreenState extends State<AkunScreen> {
                           subtitle: 'Ubah informasi profil Anda',
                           onTap: _editAkun,
                         ),
+
                         _buildDivider(),
+
                         _buildMenuItem(
                           icon: Icons.info_outline,
                           title: 'Tentang Aplikasi',

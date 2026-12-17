@@ -14,7 +14,10 @@ class InformasiTokoService {
     return user.id;
   }
 
-  // Menyimpan informasi operasional toko.
+  // =========================================
+  // INFORMASI OPERASIONAL
+  // =========================================
+
   Future<void> simpanInformasiToko({
     required String kategori,
     required String alamat,
@@ -33,7 +36,6 @@ class InformasiTokoService {
     }, onConflict: 'user_id');
   }
 
-  // Mengambil informasi toko milik penjual.
   Future<Map<String, dynamic>?> ambilTokoSaya() async {
     return await _supabase
         .from('informasi_toko')
@@ -42,7 +44,6 @@ class InformasiTokoService {
         .maybeSingle();
   }
 
-  // Memantau toko yang aktif.
   Stream<List<Map<String, dynamic>>> pantauTokoAktif() {
     return _supabase
         .from('informasi_toko')
@@ -50,20 +51,49 @@ class InformasiTokoService {
         .eq('aktif', true);
   }
 
-  // Mengambil lokasi toko dari store_settings.
-  Future<Map<String, dynamic>?> ambilLokasiToko() async {
+  // =========================================
+  // INFORMASI DASAR TOKO
+  // =========================================
+
+  Future<Map<String, dynamic>?> ambilPengaturanToko() async {
     return await _supabase
         .from('store_settings')
-        .select('latitude, longitude, location_public')
+        .select(
+          'nama_toko, deskripsi_toko, '
+          'latitude, longitude, location_public, '
+          'provinsi, kabupaten, kecamatan, desa, '
+          'kode_pos, alamat_jalan',
+        )
         .eq('seller_id', _userId)
         .maybeSingle();
   }
 
-  // Menyimpan koordinat dan pengaturan publikasi lokasi toko.
+  Future<void> simpanDetailToko({
+    required String namaToko,
+    required String deskripsiToko,
+  }) async {
+    await _supabase.from('store_settings').upsert({
+      'seller_id': _userId,
+      'nama_toko': namaToko,
+      'deskripsi_toko': deskripsiToko,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }, onConflict: 'seller_id');
+  }
+
+  // =========================================
+  // SIMPAN LOKASI TOKO
+  // =========================================
+
   Future<void> simpanLokasiToko({
     required double latitude,
     required double longitude,
     required bool locationPublic,
+    required String provinsi,
+    required String kabupaten,
+    required String kecamatan,
+    required String desa,
+    required String kodePos,
+    required String alamatJalan,
   }) async {
     try {
       final hasil = await _supabase
@@ -73,9 +103,15 @@ class InformasiTokoService {
             'latitude': latitude,
             'longitude': longitude,
             'location_public': locationPublic,
+            'provinsi': provinsi,
+            'kabupaten': kabupaten,
+            'kecamatan': kecamatan,
+            'desa': desa,
+            'kode_pos': kodePos,
+            'alamat_jalan': alamatJalan,
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           }, onConflict: 'seller_id')
-          .select('seller_id, latitude, longitude, location_public')
+          .select()
           .single();
 
       debugPrint('HASIL SIMPAN LOKASI: $hasil');
@@ -83,5 +119,17 @@ class InformasiTokoService {
       debugPrint('ERROR SIMPAN LOKASI: $e');
       rethrow;
     }
+  }
+
+  Future<Map<String, dynamic>?> ambilLokasiToko() async {
+    return await _supabase
+        .from('store_settings')
+        .select(
+          'latitude, longitude, location_public, '
+          'provinsi, kabupaten, kecamatan, desa, '
+          'kode_pos, alamat_jalan',
+        )
+        .eq('seller_id', _userId)
+        .maybeSingle();
   }
 }

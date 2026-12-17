@@ -6,11 +6,16 @@ class ChatPenjualScreen extends StatefulWidget {
   final String namaPenjual;
   final Map<String, String> product;
 
+  // ID room dari halaman riwayat chat.
+  // Null jika chat dibuka dari halaman detail produk.
+  final String? initialChatId;
+
   const ChatPenjualScreen({
     super.key,
     required this.sellerId,
     required this.namaPenjual,
     required this.product,
+    this.initialChatId,
   });
 
   @override
@@ -19,7 +24,9 @@ class ChatPenjualScreen extends StatefulWidget {
 
 class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   final supabase = Supabase.instance.client;
+
   final TextEditingController _messageController = TextEditingController();
+
   final ScrollController _scrollController = ScrollController();
 
   String? chatId;
@@ -27,6 +34,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
 
   bool loading = true;
   bool _isSending = false;
+  bool _sedangMenandaiDibaca = false;
 
   // =====================================================
   // DATA PRODUK
@@ -47,7 +55,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   }
 
   String get varianProduk {
-    return widget.product['varian'] ?? '';
+    return widget.product['varian'] ?? widget.product['variant'] ?? '';
   }
 
   int get hargaProduk {
@@ -68,8 +76,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   }
 
   // =====================================================
-  // CARI ROOM BERDASARKAN PEMBELI DAN PENJUAL
-  // SATU PEMBELI + SATU PENJUAL = SATU ROOM
+  // CARI CHAT BERDASARKAN PEMBELI DAN PENJUAL
   // =====================================================
 
   Future<Map<String, dynamic>?> _cariChat(String buyerId) async {
@@ -103,16 +110,31 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
         throw Exception('ID penjual tidak ditemukan.');
       }
 
-      if (productId.isEmpty) {
-        throw Exception('ID produk tidak ditemukan.');
-      }
-
       if (user.id == widget.sellerId) {
         throw Exception('Kamu tidak dapat chat toko sendiri.');
       }
 
-      // Cari room berdasarkan buyer_id dan seller_id saja.
-      final existingChat = await _cariChat(user.id);
+      Map<String, dynamic>? existingChat;
+
+      // Jika dibuka dari riwayat, gunakan ID room yang dipilih.
+      if (widget.initialChatId != null && widget.initialChatId!.isNotEmpty) {
+        existingChat = await supabase
+            .from('chats')
+            .select('id')
+            .eq('id', widget.initialChatId!)
+            .eq('buyer_id', user.id)
+            .eq('seller_id', widget.sellerId)
+            .maybeSingle();
+
+        if (existingChat == null) {
+          throw Exception(
+            'Ruang chat tidak ditemukan atau bukan milik akun ini.',
+          );
+        }
+      } else {
+        // Jika dibuka dari detail produk, cari room yang sudah ada.
+        existingChat = await _cariChat(user.id);
+      }
 
       String idChat;
 
@@ -120,7 +142,6 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
         idChat = existingChat['id'].toString();
       } else {
         try {
-          // Room baru tidak lagi menyimpan satu product_id.
           final newChat = await supabase
               .from('chats')
               .insert({'buyer_id': user.id, 'seller_id': widget.sellerId})
@@ -129,8 +150,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
 
           idChat = newChat['id'].toString();
         } on PostgrestException catch (e) {
-          // Jika dua proses membuat room bersamaan,
-          // ambil room yang sudah berhasil dibuat.
+          // Jika room sudah dibuat proses lain, ambil room tersebut.
           if (e.code == '23505') {
             final duplicateChat = await _cariChat(user.id);
 
@@ -145,8 +165,10 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
         }
       }
 
-      // Pastikan konteks produk tersedia dalam room.
-      await _simpanKonteksProduk(idChat: idChat, buyerId: user.id);
+      // Simpan konteks produk jika chat berasal dari detail produk.
+      if (productId.isNotEmpty) {
+        await _simpanKonteksProduk(idChat: idChat, buyerId: user.id);
+      }
 
       if (!mounted) return;
 
@@ -155,6 +177,9 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
         loading = false;
         errorMessage = null;
       });
+
+      // Tandai pesan yang sudah masuk sebagai dibaca.
+      await _tandaiSudahDibaca();
     } catch (e) {
       debugPrint('INIT CHAT ERROR: $e');
 
@@ -168,40 +193,80 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   }
 
   // =====================================================
-  // SIMPAN KONTEKS PRODUK KE MESSAGES
+  // SIMPAN KONTEKS PRODUK
   // =====================================================
 
   Future<void> _simpanKonteksProduk({
     required String idChat,
     required String buyerId,
   }) async {
-    // Periksa apakah produk ini sudah pernah diperkenalkan
-    // dalam percakapan yang sama.
-    final konteksAda = await supabase
-        .from('messages')
-        .select('id')
-        .eq('chat_id', idChat)
-        .eq('product_id', productId)
-        .limit(1)
-        .maybeSingle();
-
-    // Jangan membuat kartu produk yang sama berulang kali
-    // setiap kali pembeli membuka halaman chat.
-    if (konteksAda != null) {
+    if (productId.isEmpty) {
+      debugPrint('KONTEKS PRODUK: ID produk kosong.');
       return;
     }
 
-    await supabase.from('messages').insert({
-      'chat_id': idChat,
-      'sender_id': buyerId,
-      'message': 'Saya ingin bertanya tentang produk ini.',
-      'product_id': productId,
-      'product_name': namaProduk,
-      'product_image': fotoProduk,
-      'product_price': hargaProduk,
-      'product_variant': varianProduk,
-      'product_description': deskripsiProduk,
-    });
+    try {
+      final dataProduk = {
+        'chat_id': idChat,
+        'sender_id': buyerId,
+        'message': 'Saya ingin bertanya tentang produk ini.',
+        'product_id': productId,
+        'product_name': namaProduk,
+        'product_image': fotoProduk,
+        'product_price': hargaProduk,
+        'product_variant': varianProduk,
+        'product_description': deskripsiProduk,
+        'is_read': true,
+      };
+
+      final hasil = await supabase
+          .from('messages')
+          .insert(dataProduk)
+          .select('id, product_id, product_name')
+          .single();
+
+      debugPrint('KONTEKS PRODUK BERHASIL DISIMPAN: $hasil');
+    } catch (e) {
+      debugPrint('GAGAL MENYIMPAN KONTEKS PRODUK: $e');
+      rethrow;
+    }
+  }
+
+  // =====================================================
+  // TANDAI PESAN SUDAH DIBACA
+  // =====================================================
+
+  Future<void> _tandaiSudahDibaca() async {
+    final user = supabase.auth.currentUser;
+
+    if (user == null || chatId == null) return;
+
+    if (_sedangMenandaiDibaca) return;
+
+    _sedangMenandaiDibaca = true;
+
+    try {
+      final waktuSekarang = DateTime.now().toUtc().toIso8601String();
+
+      // Tandai pesan dari penjual sebagai sudah dibaca.
+      await supabase
+          .from('messages')
+          .update({'is_read': true})
+          .eq('chat_id', chatId!)
+          .neq('sender_id', user.id)
+          .eq('is_read', false);
+
+      // Perbarui waktu terakhir pembeli membaca chat.
+      await supabase
+          .from('chats')
+          .update({'buyer_last_read_at': waktuSekarang})
+          .eq('id', chatId!)
+          .eq('buyer_id', user.id);
+    } catch (e) {
+      debugPrint('Gagal menandai pesan dibaca: $e');
+    } finally {
+      _sedangMenandaiDibaca = false;
+    }
   }
 
   // =====================================================
@@ -226,6 +291,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
         'chat_id': chatId,
         'sender_id': user.id,
         'message': pesan,
+        'is_read': false,
       });
 
       _messageController.clear();
@@ -371,7 +437,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   }
 
   // =====================================================
-  // GAMBAR PRODUK
+  // GAMBAR PENGGANTI
   // =====================================================
 
   Widget _gambarPengganti({double width = 85, double height = 85}) {
@@ -389,6 +455,10 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
       ),
     );
   }
+
+  // =====================================================
+  // GAMBAR PRODUK
+  // =====================================================
 
   Widget _buildGambarProduk(
     String foto, {
@@ -429,7 +499,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
   }
 
   // =====================================================
-  // KARTU PRODUK DALAM RIWAYAT PESAN
+  // KARTU PRODUK
   // =====================================================
 
   Widget _buildKartuProduk(Map<String, dynamic> message) {
@@ -450,7 +520,7 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
               : int.tryParse(hargaValue.toString()) ?? 0);
 
     return Container(
-      width: 290,
+      width: 340,
       margin: const EdgeInsets.only(bottom: 5),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -538,18 +608,17 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 310),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.88,
+        ),
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         child: Column(
           crossAxisAlignment: isMe
               ? CrossAxisAlignment.end
               : CrossAxisAlignment.start,
           children: [
-            // Kartu produk hanya muncul jika pesan
-            // memiliki informasi produk.
             if (memilikiKonteksProduk) _buildKartuProduk(message),
 
-            // Bubble isi pesan.
             if (isiPesan.isNotEmpty)
               Container(
                 constraints: const BoxConstraints(maxWidth: 280),
@@ -736,7 +805,8 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                         );
                       }
 
-                      if (snapshot.connectionState == ConnectionState.waiting) {
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          !snapshot.hasData) {
                         return const Center(
                           child: CircularProgressIndicator(
                             color: Color(0xFF006B42),
@@ -745,6 +815,23 @@ class _ChatPenjualScreenState extends State<ChatPenjualScreen> {
                       }
 
                       final messages = snapshot.data ?? [];
+
+                      // Tandai pesan baru dari penjual
+                      // sebagai sudah dibaca.
+                      final user = supabase.auth.currentUser;
+
+                      final adaPesanBelumDibaca = messages.any((message) {
+                        return message['sender_id']?.toString() != user?.id &&
+                            message['is_read'] != true;
+                      });
+
+                      if (adaPesanBelumDibaca) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) {
+                            _tandaiSudahDibaca();
+                          }
+                        });
+                      }
 
                       if (messages.isEmpty) {
                         return const Center(

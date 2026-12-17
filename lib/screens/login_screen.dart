@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:edmanagement/screens/penjual/seller_dashboard_screen.dart';
 import 'register_screen.dart';
 import 'pembeli/home_screen.dart';
+import 'reset_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -21,12 +24,138 @@ class _LoginScreenState extends State<LoginScreen> {
 
   final Color primaryColor = const Color(0xFF006B42);
 
+  StreamSubscription<AuthState>? _authSubscription;
+
+  // =====================================================
+  // INIT STATE DAN DETEKSI PEMULIHAN PASSWORD
+  // =====================================================
+
+  @override
+  void initState() {
+    super.initState();
+
+    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((
+      data,
+    ) {
+      if (data.event == AuthChangeEvent.passwordRecovery && mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (context) => const ResetPasswordScreen()),
+        );
+      }
+    });
+  }
+
   // =====================================================
   // VALIDASI EMAIL GMAIL
   // =====================================================
 
   bool _isValidGmail(String email) {
     return RegExp(r'^[a-zA-Z0-9._%+-]+@gmail\.com$').hasMatch(email.trim());
+  }
+
+  // =====================================================
+  // LUPA PASSWORD
+  // =====================================================
+
+  Future<void> _lupaPassword() async {
+    final email = _emailController.text.trim();
+
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Masukkan email terlebih dahulu.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    if (!_isValidGmail(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Email harus menggunakan Gmail (@gmail.com).'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      await Supabase.instance.client.auth.resetPasswordForEmail(
+        email,
+        redirectTo: 'nayora://reset-password',
+      );
+
+      if (!mounted) return;
+
+      await showDialog(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            icon: const Icon(
+              Icons.mark_email_read_outlined,
+              color: Color(0xFF006B42),
+              size: 45,
+            ),
+            title: const Text(
+              'Email Pemulihan Terkirim',
+              textAlign: TextAlign.center,
+            ),
+            content: Text(
+              'Jika email tersebut terdaftar, tautan untuk mengatur ulang '
+              'password akan dikirim ke:\n\n$email\n\n'
+              'Silakan periksa kotak masuk atau folder spam.',
+              textAlign: TextAlign.center,
+            ),
+            actions: [
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryColor,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Mengerti'),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    } on AuthException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengirim email: ${e.message}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Terjadi kesalahan: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   // =====================================================
@@ -37,9 +166,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
 
-    // =====================================================
     // CEK EMAIL
-    // =====================================================
 
     if (email.isEmpty) {
       ScaffoldMessenger.of(
@@ -48,9 +175,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    // =====================================================
     // CEK EMAIL HARUS GMAIL
-    // =====================================================
 
     if (!_isValidGmail(email)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -62,9 +187,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    // =====================================================
     // CEK PASSWORD
-    // =====================================================
 
     if (password.isEmpty) {
       ScaffoldMessenger.of(
@@ -80,9 +203,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final supabase = Supabase.instance.client;
 
-      // =====================================================
       // LOGIN MELALUI SUPABASE AUTH
-      // =====================================================
 
       final response = await supabase.auth.signInWithPassword(
         email: email,
@@ -97,9 +218,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      // =====================================================
       // AMBIL ROLE DAN STATUS PENJUAL
-      // =====================================================
 
       final profile = await supabase
           .from('profiles')
@@ -109,9 +228,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      // =====================================================
       // JIKA PROFIL TIDAK DITEMUKAN
-      // =====================================================
 
       if (profile == null) {
         await supabase.auth.signOut();
@@ -136,10 +253,7 @@ class _LoginScreenState extends State<LoginScreen> {
           .trim()
           .toLowerCase();
 
-      // =====================================================
       // PEMBELI
-      // LANGSUNG MASUK HOME SCREEN
-      // =====================================================
 
       if (role == 'buyer' || role == 'pembeli') {
         Navigator.pushReplacement(
@@ -147,15 +261,9 @@ class _LoginScreenState extends State<LoginScreen> {
           MaterialPageRoute(builder: (context) => const HomeScreen()),
         );
       }
-      // =====================================================
       // PENJUAL
-      // HARUS MENDAPAT PERSETUJUAN ADMIN
-      // =====================================================
       else if (role == 'seller' || role == 'penjual') {
         if (sellerStatus == 'approved') {
-          // PENJUAL SUDAH DISETUJUI
-          // LANGSUNG MASUK SELLER DASHBOARD
-
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
@@ -163,8 +271,6 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           );
         } else {
-          // PENJUAL BELUM DISETUJUI ATAU DITOLAK
-
           final pesan = sellerStatus == 'rejected'
               ? 'Pendaftaran penjual ditolak. Silakan hubungi admin.'
               : 'Pendaftaran penjual masih menunggu persetujuan admin.';
@@ -178,10 +284,7 @@ class _LoginScreenState extends State<LoginScreen> {
           );
         }
       }
-      // =====================================================
       // ADMIN
-      // DASHBOARD ADMIN BELUM DIHUBUNGKAN
-      // =====================================================
       else if (role == 'admin') {
         await supabase.auth.signOut();
 
@@ -196,9 +299,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         );
       }
-      // =====================================================
       // ROLE TIDAK VALID
-      // =====================================================
       else {
         await supabase.auth.signOut();
 
@@ -211,11 +312,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         );
       }
-    }
-    // =====================================================
-    // ERROR SUPABASE AUTH
-    // =====================================================
-    on AuthException catch (e) {
+    } on AuthException catch (e) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -224,11 +321,7 @@ class _LoginScreenState extends State<LoginScreen> {
           backgroundColor: Colors.red,
         ),
       );
-    }
-    // =====================================================
-    // ERROR LAIN
-    // =====================================================
-    catch (e) {
+    } catch (e) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -237,11 +330,7 @@ class _LoginScreenState extends State<LoginScreen> {
           backgroundColor: Colors.red,
         ),
       );
-    }
-    // =====================================================
-    // SELESAI LOADING
-    // =====================================================
-    finally {
+    } finally {
       if (mounted) {
         setState(() {
           _isLoading = false;
@@ -256,6 +345,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _authSubscription?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -263,7 +353,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // =====================================================
   // TAMPILAN LOGIN
-  // DIPERTAHANKAN DARI KODE AWAL
   // =====================================================
 
   @override
@@ -396,12 +485,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
               const SizedBox(height: 12),
 
+              // LUPA PASSWORD
               Align(
                 alignment: Alignment.centerRight,
                 child: GestureDetector(
-                  onTap: () {},
+                  onTap: _isLoading ? null : _lupaPassword,
                   child: Text(
-                    'Lupa password ?',
+                    'Lupa password?',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
@@ -448,6 +538,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
               const SizedBox(height: 16),
 
+              // DAFTAR AKUN
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

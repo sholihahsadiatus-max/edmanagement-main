@@ -347,35 +347,53 @@ class _KelolaProdukScreenState extends State<KelolaProdukScreen> {
       return ((item['stok'] as num?)?.toInt() ?? 0) <= 0;
     }).length;
 
-    return Row(
-      children: [
-        Expanded(
-          child: _kartuRingkasan(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final layarSempit = constraints.maxWidth < 400;
+
+        final kartu = [
+          _kartuRingkasan(
             ikon: Icons.inventory_2_rounded,
             judul: 'Total Produk',
             nilai: '${produk.length}',
             warna: hijau,
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _kartuRingkasan(
+          _kartuRingkasan(
             ikon: Icons.warehouse_rounded,
             judul: 'Total Stok',
             nilai: '$totalStok',
             warna: Colors.orange,
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _kartuRingkasan(
+          _kartuRingkasan(
             ikon: Icons.warning_amber_rounded,
             judul: 'Stok Habis',
             nilai: '$stokHabis',
             warna: coral,
           ),
-        ),
-      ],
+        ];
+
+        if (layarSempit) {
+          return Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: kartu.map((item) {
+              return SizedBox(
+                width: (constraints.maxWidth - 10) / 2,
+                child: item,
+              );
+            }).toList(),
+          );
+        }
+
+        return Row(
+          children: [
+            for (int i = 0; i < kartu.length; i++) ...[
+              Expanded(child: kartu[i]),
+              if (i != kartu.length - 1) const SizedBox(width: 10),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -386,33 +404,39 @@ class _KelolaProdukScreenState extends State<KelolaProdukScreen> {
     required Color warna,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+      constraints: const BoxConstraints(minHeight: 120),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: warna.withValues(alpha: 0.15)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(ikon, color: warna, size: 22),
-          const SizedBox(height: 8),
-          Text(
-            nilai,
-            style: const TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.bold,
-              color: hijau,
+          const SizedBox(height: 7),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                nilai,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                  color: hijau,
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 3),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              judul,
-              style: const TextStyle(fontSize: 10, color: Colors.black54),
-            ),
+          const SizedBox(height: 5),
+          Text(
+            judul,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10, color: Colors.black54),
           ),
         ],
       ),

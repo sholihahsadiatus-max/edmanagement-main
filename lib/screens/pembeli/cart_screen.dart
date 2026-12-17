@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'cart_service.dart';
 import 'checkout_screen.dart';
+import 'succes_screen.dart';
 
 class CartScreen extends StatefulWidget {
   final Map<String, dynamic>? addedProduct;
@@ -212,26 +213,25 @@ class _CartScreenState extends State<CartScreen> {
   Future<void> _deleteSelectedItems() async {
     if (_selectedItems.isEmpty || _isDeleting) return;
 
+    final selectedItems = _selectedItems
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Hapus Produk Terpilih'),
           content: Text(
-            'Hapus ${_selectedItems.length} produk terpilih '
-            'dari keranjang?',
+            'Hapus ${selectedItems.length} produk terpilih dari keranjang?',
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, false);
-              },
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Batal'),
             ),
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, true);
-              },
+              onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Hapus', style: TextStyle(color: Colors.red)),
             ),
           ],
@@ -246,11 +246,21 @@ class _CartScreenState extends State<CartScreen> {
     });
 
     try {
-      cartService.removeSelectedItems(
-        List<Map<String, dynamic>>.from(_selectedItems),
-      );
+      await cartService.removeSelectedItems(selectedItems);
 
-      await cartService.waitForPendingSaves();
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Produk berhasil dihapus dari keranjang.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal menghapus produk: $e')));
     } finally {
       if (mounted) {
         setState(() {
@@ -264,7 +274,7 @@ class _CartScreenState extends State<CartScreen> {
   // CHECKOUT
   // ==================================================
 
-  void _goToCheckout() {
+  Future<void> _goToCheckout() async {
     if (_selectedItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -274,9 +284,12 @@ class _CartScreenState extends State<CartScreen> {
       return;
     }
 
-    // Sesuaikan bagian ini dengan constructor CheckoutScreen
-    // yang sudah digunakan oleh project Anda.
-    final orderItems = _selectedItems.map((item) {
+    // Menyimpan salinan produk yang akan dibeli.
+    final itemsToCheckout = _selectedItems
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+
+    final orderItems = itemsToCheckout.map((item) {
       final data = Map<String, dynamic>.from(item);
 
       data['product_id'] = item['product_id'] ?? item['id'];
@@ -292,13 +305,53 @@ class _CartScreenState extends State<CartScreen> {
       return data;
     }).toList();
 
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) =>
-            CheckoutScreen(orderItems: orderItems, totalPrice: _totalBelanja),
-      ),
-    );
+    try {
+      // Membuka halaman checkout dan menunggu hasil pesanan.
+      final List<String>? orderIds = await Navigator.push<List<String>>(
+        context,
+        MaterialPageRoute(
+          builder: (context) => CheckoutScreen(
+            orderItems: orderItems,
+            totalPrice: itemsToCheckout.fold<int>(
+              0,
+              (total, item) => total + _subtotal(item),
+            ),
+          ),
+        ),
+      );
+
+      if (!mounted) return;
+
+      // Jika tidak ada hasil, berarti checkout belum berhasil.
+      if (orderIds == null || orderIds.isEmpty) return;
+
+      // Hapus hanya produk yang berhasil dibeli.
+      await cartService.removeSelectedItems(itemsToCheckout);
+
+      if (!mounted) return;
+
+      setState(() {});
+
+      // Tampilkan halaman sukses beserta ID pesanan.
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => SuccessScreen(orderIds: orderIds),
+        ),
+      );
+
+      if (!mounted) return;
+
+      setState(() {});
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Terjadi kesalahan saat memperbarui keranjang: $e'),
+        ),
+      );
+    }
   }
 
   // ==================================================

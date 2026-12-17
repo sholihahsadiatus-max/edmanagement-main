@@ -222,13 +222,14 @@ class _StokProdukScreenState extends State<StokProdukScreen> {
     required Color warna,
   }) {
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Colors.grey.withValues(alpha: 0.13)),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -245,7 +246,7 @@ class _StokProdukScreenState extends State<StokProdukScreen> {
               const Spacer(),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Text(
             nilai,
             maxLines: 1,
@@ -256,7 +257,7 @@ class _StokProdukScreenState extends State<StokProdukScreen> {
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 3),
           Text(
             judul,
             maxLines: 1,
@@ -267,7 +268,7 @@ class _StokProdukScreenState extends State<StokProdukScreen> {
               color: Colors.black87,
             ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 2),
           Text(
             keterangan,
             maxLines: 1,
@@ -339,12 +340,11 @@ class _StokProdukScreenState extends State<StokProdukScreen> {
         ),
 
         const SizedBox(height: 13),
-
         GridView.count(
           crossAxisCount: 2,
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
-          childAspectRatio: 1.25,
+          childAspectRatio: 1.10,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           children: [

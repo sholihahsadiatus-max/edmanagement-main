@@ -735,21 +735,71 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
   // CHAT PENJUAL
   // =========================================================
 
-  void _openSellerChat(String namaPenjual) {
-    final namaProduk =
-        widget.product['nama_produk'] ??
-        widget.product['name'] ??
-        'Produk UMKM';
+  Future<void> _openSellerChat(String namaPenjual) async {
+    // 1. Pastikan pembeli sudah login.
+    final user = supabase.auth.currentUser;
 
-    final fotoProduk =
-        widget.product['foto_url'] ?? widget.product['image'] ?? '';
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Silakan login terlebih dahulu untuk menghubungi penjual.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 2. Pastikan ID penjual tersedia.
+    if (_sellerId.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'ID penjual tidak ditemukan. Silakan periksa data produk.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    // 3. Cegah pembeli menghubungi akun sendiri.
+    if (user.id == _sellerId) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Kamu tidak dapat menghubungi toko milik sendiri.'),
+        ),
+      );
+      return;
+    }
+
+    // 4. Ambil informasi produk.
+    final productId = widget.product['id'] ?? '';
+
+    if (productId.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ID produk tidak ditemukan.')),
+      );
+      return;
+    }
+
+    final namaProduk = _firstNotEmpty([
+      widget.product['nama_produk'],
+      widget.product['name'],
+    ], fallback: 'Produk UMKM');
+
+    final fotoProduk = _firstNotEmpty([
+      widget.product['foto_url'],
+      widget.product['image'],
+    ]);
 
     final hargaProduk = _priceToInt(
       widget.product['harga'] ?? widget.product['price'] ?? '0',
     );
 
-    final deskripsiProduk =
-        widget.product['deskripsi'] ?? widget.product['description'] ?? '';
+    final deskripsiProduk = _firstNotEmpty([
+      widget.product['deskripsi'],
+      widget.product['description'],
+    ]);
 
     final variants = _getVariants();
 
@@ -758,16 +808,32 @@ class _DetailProductScreenState extends State<DetailProductScreen> {
         ? variants[_selectedVariantIndex]
         : '';
 
+    // 5. Siapkan seluruh informasi produk untuk halaman chat.
     final Map<String, String> chatProduct = {
-      ...widget.product,
-      'id': widget.product['id'] ?? '',
-      'product_id': widget.product['id'] ?? '',
+      for (final entry in widget.product.entries) entry.key: entry.value,
+
+      'id': productId,
+      'product_id': productId,
+      'seller_id': _sellerId,
+
       'nama_produk': namaProduk,
+      'name': namaProduk,
+
       'foto_url': fotoProduk,
+      'image': fotoProduk,
+
       'harga': hargaProduk.toString(),
+      'price': hargaProduk.toString(),
+
       'deskripsi': deskripsiProduk,
+      'description': deskripsiProduk,
+
       'varian': selectedVariant,
+      'variant': selectedVariant,
     };
+
+    // 6. Buka  halaman chat penjual.
+    if (!mounted) return;
 
     Navigator.push(
       context,
